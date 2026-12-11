@@ -20,9 +20,9 @@
 
 ## 阶段 0：工程骨架
 
-- [ ] 0.1 建立 Cargo workspace：`crates/echo-core`、`crates/echo-daemon`、`crates/echo-ui`，按 ARCHITECTURE.md 第 3 节设置 release profile 和 `[[bin]]` 名称（`EchoDaemon.exe` / `Echo.exe`）。
-- [ ] 0.2 `rustfmt.toml`、clippy 规则（`-D warnings`），以及 `scripts/check.ps1`（依次跑 fmt、clippy、test）。
-- [ ] 0.3 `echo-core`：路径工具（数据目录 `%LOCALAPPDATA%\Echo`）和一个约 50 行的滚动文件日志。
+- [x] 0.1 建立 Cargo workspace：`crates/echo-core`、`crates/echo-daemon`、`crates/echo-ui`，按 ARCHITECTURE.md 第 3 节设置 release profile 和 `[[bin]]` 名称（`EchoDaemon.exe` / `Echo.exe`）。
+- [x] 0.2 `rustfmt.toml`、clippy 规则（`-D warnings`），以及 `scripts/check.ps1`（依次跑 fmt、clippy、test）。
+- [x] 0.3 `echo-core`：路径工具（数据目录 `%LOCALAPPDATA%\Echo`）和一个约 50 行的滚动文件日志。
 
 **验收**：`cargo build --release` 通过，两个 exe 都能运行（此时还是空壳）；`scripts/check.ps1` 全绿。
 
@@ -56,10 +56,10 @@
 目标：能通过安装包装好，后台稳定采集，打开界面能看到今天的数据。
 
 **echo-core**
-- [ ] 2.1 SQLite schema 与迁移机制（`meta.schema_version`），WAL 模式；按 ARCHITECTURE.md 第 4 节建表。
-- [ ] 2.2 写入 API（批量事务）和今日查询 API（今日时长、时间色带区间、Top 应用、键鼠合计）。
-- [ ] 2.3 一天起点的日期换算（默认 4:00）；单元测试覆盖跨午夜、跨起点、夏令时无关等情况。
-- [ ] 2.4 `config.toml` 的读写（带默认值）。
+- [x] 2.1 SQLite schema 与迁移机制（`meta.schema_version`），WAL 模式；按 ARCHITECTURE.md 第 4 节建表。
+- [x] 2.2 写入 API（批量事务）和今日查询 API（今日时长、时间色带区间、Top 应用、键鼠合计）。
+- [x] 2.3 一天起点的日期换算（默认 4:00）；单元测试覆盖跨午夜、跨起点、夏令时无关等情况。
+- [x] 2.4 `config.toml` 的读写（带默认值）。
 
 **echo-daemon**
 - [ ] 2.5 单实例、消息循环、托盘图标和右键菜单（打开 / 暂停 / 退出）。
@@ -75,8 +75,8 @@
 - [ ] 2.13 主页：问候、今日屏幕时间 + 时间色带、三个统计卡、最常用应用、本周迷你柱状图；通过管道获取实时增量，每 5 秒刷新一次。
 
 **资源**
-- [ ] 2.14 字体、Lucide 图标放进 `assets/`；生成第一批波波插画（招手、空状态），要求透明底。
-- [ ] 2.15 App 图标和托盘图标：重新绘制成 SVG，再导出 `.ico`（16 / 20 / 24 / 32 / 48 / 256）。
+- [x] 2.14 字体、Lucide 图标放进 `assets/`；生成第一批波波插画（招手、空状态），要求透明底。（已一次生成全部 9 张情境插画；字体只有拉丁版 HarmonyOS Sans Regular，**还缺 SC 版 Regular / Medium / Bold，需用户从官方下载放入 `assets/fonts/`**，见该目录 README）
+- [x] 2.15 App 图标和托盘图标：重新绘制成 SVG，再导出 `.ico`（16 / 20 / 24 / 32 / 48 / 256）。（SVG 在 `design/icons/`，导出工具 `cargo run --release --manifest-path tools/icon-gen/Cargo.toml -- icons`）
 
 **安装包**
 - [ ] 2.16 `installer/echo.iss`：按用户安装、开始菜单快捷方式 + AUMID、开机自启、安装后启动、卸载前通知 daemon 退出、卸载时询问是否删除数据。

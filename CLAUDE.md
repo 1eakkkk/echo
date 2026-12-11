@@ -22,7 +22,17 @@ Windows 上的数字生活日记。Slogan：**你和 Windows 的每一天，都�
 
 ## 常用命令
 
-（阶段 0 完成后补充：构建、检查、打包命令。）
+```bash
+cargo build                                        # 调试构建
+cargo build --release                              # 发布构建 → target/release/EchoDaemon.exe、Echo.exe
+cargo test -p echo-core                            # 只跑纯逻辑单测
+powershell -NoProfile -File scripts/check.ps1      # 提交前必跑：fmt --check → clippy -D warnings → test
+```
+
+- 依赖版本统一写在根 `Cargo.toml` 的 `[workspace.dependencies]`，各 crate 用 `xxx.workspace = true` 引用，不要在子 crate 里写版本号。
+- 工具链是 Rust 1.94：`slint` 固定在 `~1.18`（1.19 需要 Rust 1.95）。
+- 测试或手动调试时可用环境变量 `ECHO_DATA_DIR` 把数据目录从 `%LOCALAPPDATA%\Echo` 改到别处。
+- 打包命令（`scripts/package.ps1`）在 2.17 完成后补充。
 
 ## 生成波波插画（codex image_generation）
 

@@ -1,0 +1,19 @@
+[package]
+name = "echo-ui"
+description = "Echo 界面（Echo.exe）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "Echo"
+path = "src/main.rs"
+
+[dependencies]
+echo-core.workspace = true
+
+[lints]
+workspace = true

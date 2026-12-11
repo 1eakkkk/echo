@@ -1,0 +1,20 @@
+[package]
+name = "echo-daemon"
+description = "Echo 后台采集、托盘与提醒（EchoDaemon.exe）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "EchoDaemon"
+path = "src/main.rs"
+
+[dependencies]
+echo-core.workspace = true
+windows-sys.workspace = true
+
+[lints]
+workspace = true
