@@ -79,8 +79,8 @@
 - [x] 2.15 App 图标和托盘图标：重新绘制成 SVG，再导出 `.ico`（16 / 20 / 24 / 32 / 48 / 256）。（SVG 在 `design/icons/`，导出工具 `cargo run --release --manifest-path tools/icon-gen/Cargo.toml -- icons`）
 
 **安装包**
-- [ ] 2.16 `installer/echo.iss`：按用户安装、开始菜单快捷方式 + AUMID、开机自启、安装后启动、卸载前通知 daemon 退出、卸载时询问是否删除数据。
-- [ ] 2.17 `scripts/package.ps1`：release 构建 → 打包，输出 `dist/Echo-Setup-<版本>.exe`。
+- [x] 2.16 `installer/echo.iss`：按用户安装、开始菜单快捷方式 + AUMID、开机自启、安装后启动、卸载前通知 daemon 退出、卸载时询问是否删除数据。（**未实际编译，待装 Inno Setup 后验证**；向导图 `cargo run --release --manifest-path tools/icon-gen/Cargo.toml -- wizard`，验证清单见 `installer/README.md`）
+- [x] 2.17 `scripts/package.ps1`：release 构建 → 打包，输出 `dist/Echo-Setup-<版本>.exe`。（**未实际编译，待装 Inno Setup 后验证**）
 
 **验收**
 - 在一台干净的 Windows 上，通过安装包安装 → 重启电脑 → 自动开始记录 → 打开主页能看到正确的数据 → 卸载后不留残余（选择删除数据时）。

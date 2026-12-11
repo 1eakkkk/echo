@@ -27,6 +27,7 @@ cargo build                                        # 调试构建
 cargo build --release                              # 发布构建 → target/release/EchoDaemon.exe、Echo.exe
 cargo test -p echo-core                            # 只跑纯逻辑单测
 powershell -NoProfile -File scripts/check.ps1      # 提交前必跑：fmt --check → clippy -D warnings → test
+powershell -NoProfile -File scripts/package.ps1    # 打包 → dist/Echo-Setup-<版本>.exe（需 Inno Setup 6.3+，见 installer/README.md）
 ```
 
 - 依赖版本统一写在根 `Cargo.toml` 的 `[workspace.dependencies]`，各 crate 用 `xxx.workspace = true` 引用，不要在子 crate 里写版本号。

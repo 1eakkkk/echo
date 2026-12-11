@@ -9,6 +9,10 @@
 //!       把从画布边缘连通的纸白 / 近白背景泛洪抠成透明
 //!   ... -- alpha <png...>
 //!       打印 alpha 通道统计，检查是否真透明
+//!   ... -- wizard [大图源] [小图源]
+//!       导出 Inno Setup 向导图：installer/wizard-image{,@2x}.bmp（164×314 / 328×628）
+//!       和 installer/wizard-small{,@2x}.bmp（55×55 / 110×110），纸白底 #FAF6EF，24 位 BMP；
+//!       预览 PNG 写到 installer/preview/（不进安装包）。默认源是 design/illustrations-src/bobo-wave.png / bobo-idle.png
 
 use image::{imageops, Rgba, RgbaImage};
 use std::path::{Path, PathBuf};
@@ -22,13 +26,17 @@ fn main() {
         Some("cutout") if args.len() >= 3 => {
             cutout(&args[1], &args[2], args.get(3).and_then(|s| s.parse().ok()).unwrap_or(28))
         }
+        Some("wizard") => wizard(
+            args.get(1).map(String::as_str).unwrap_or("design/illustrations-src/bobo-wave.png"),
+            args.get(2).map(String::as_str).unwrap_or("design/illustrations-src/bobo-idle.png"),
+        ),
         Some("alpha") => {
             for p in &args[1..] {
                 alpha_stats(p);
             }
             Ok(())
         }
-        _ => Err("用法: icon-gen icons | illus <src> <dir> [name] | cutout <in> <out> [tol] | alpha <png...>".into()),
+        _ => Err("用法: icon-gen icons | illus <src> <dir> [name] | cutout <in> <out> [tol] | alpha <png...> | wizard [big] [small]".into()),
     };
     if let Err(e) = r {
         eprintln!("错误: {e}");
@@ -376,4 +384,88 @@ fn alpha_stats(p: &str) {
         }
         Err(e) => eprintln!("{e}"),
     }
+}
+
+// ---------------------------------------------------------------- Inno Setup 向导图
+
+/// 纸白，和 DESIGN.md 的浅色背景 token 一致。
+const PAPER: [u8; 3] = [0xFA, 0xF6, 0xEF];
+
+/// 把透明插画按 (宽占比, 高占比) 等比缩放进 w×h 的纸白画布，水平居中，垂直中心落在 `cy` 比例处。
+fn compose(src: &RgbaImage, w: u32, h: u32, max_w: f64, max_h: f64, cy: f64) -> RgbaImage {
+    let (sw, sh) = src.dimensions();
+    let s = (w as f64 * max_w / sw as f64).min(h as f64 * max_h / sh as f64);
+    let (tw, th) = (((sw as f64 * s).round() as u32).max(1), ((sh as f64 * s).round() as u32).max(1));
+    let art = resize_premul(src, tw, th);
+    let ox = (w - tw) / 2;
+    let oy = ((h as f64 * cy - th as f64 / 2.0).round().max(0.0) as u32).min(h - th);
+    let mut out = RgbaImage::from_pixel(w, h, Rgba([PAPER[0], PAPER[1], PAPER[2], 255]));
+    for (x, y, p) in art.enumerate_pixels() {
+        let a = p.0[3] as u32;
+        let d = out.get_pixel_mut(ox + x, oy + y);
+        for c in 0..3 {
+            d.0[c] = ((p.0[c] as u32 * a + PAPER[c] as u32 * (255 - a) + 127) / 255) as u8;
+        }
+    }
+    out
+}
+
+/// 写 24 位无压缩 BMP（Inno Setup 对 32 位 BMP 的 alpha 支持有版本差异，24 位最稳）。
+fn write_bmp24(out: &Path, img: &RgbaImage) -> R<()> {
+    let (w, h) = img.dimensions();
+    let row = (w * 3 + 3) / 4 * 4;
+    let data_len = row * h;
+    let mut b = Vec::with_capacity(54 + data_len as usize);
+    b.extend_from_slice(b"BM");
+    b.extend_from_slice(&(54 + data_len).to_le_bytes());
+    b.extend_from_slice(&[0u8; 4]);
+    b.extend_from_slice(&54u32.to_le_bytes());
+    b.extend_from_slice(&40u32.to_le_bytes());
+    b.extend_from_slice(&(w as i32).to_le_bytes());
+    b.extend_from_slice(&(h as i32).to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&24u16.to_le_bytes());
+    b.extend_from_slice(&0u32.to_le_bytes());
+    b.extend_from_slice(&data_len.to_le_bytes());
+    b.extend_from_slice(&2835i32.to_le_bytes());
+    b.extend_from_slice(&2835i32.to_le_bytes());
+    b.extend_from_slice(&[0u8; 8]);
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let p = img.get_pixel(x, y).0;
+            b.extend_from_slice(&[p[2], p[1], p[0]]);
+        }
+        b.extend(std::iter::repeat_n(0u8, (row - w * 3) as usize));
+    }
+    fs::write(out, b).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("{}  {w}x{h}", out.display());
+    Ok(())
+}
+
+fn load_art(p: &str) -> R<RgbaImage> {
+    let mut img = load(p)?;
+    clean(&mut img);
+    let (x, y, w, h) = bbox(&img).ok_or("图片是全透明的")?;
+    Ok(imageops::crop_imm(&img, x, y, w, h).to_image())
+}
+
+fn wizard(big: &str, small: &str) -> R<()> {
+    let big = load_art(big)?;
+    let small = load_art(small)?;
+    let dir = Path::new("installer");
+    let pv = dir.join("preview");
+    fs::create_dir_all(&pv).map_err(|e| e.to_string())?;
+    // (文件名, 源, 宽, 高, 宽占比, 高占比, 垂直中心)
+    let jobs = [
+        ("wizard-image", &big, 164u32, 314u32, 0.72, 0.40, 0.56),
+        ("wizard-image@2x", &big, 328, 628, 0.72, 0.40, 0.56),
+        ("wizard-small", &small, 55, 55, 0.84, 0.84, 0.5),
+        ("wizard-small@2x", &small, 110, 110, 0.84, 0.84, 0.5),
+    ];
+    for (name, src, w, h, mw, mh, cy) in jobs {
+        let img = compose(src, w, h, mw, mh, cy);
+        write_bmp24(&dir.join(format!("{name}.bmp")), &img)?;
+        img.save(pv.join(format!("{name}.png"))).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
