@@ -104,11 +104,11 @@ impl AppCtx {
     }
 }
 
-/// 与 daemon 的命名管道客户端（占位）。
+/// 与 daemon 的命名管道客户端（实现见 `crate::ipc_client`）。
 ///
 /// 协议见 `echo_core::ipc`：一行一个 JSON。管道名按用户区分（`pipe_name_for_current_user`）。
-/// 真正的连接（ROADMAP 阶段 3）接入前，`request` 一律返回 `NotConnected`，页面按「daemon 未运行」处理。
-#[allow(dead_code, reason = "管道客户端接入前暂未使用")]
+/// `request` 是同步的，超时 200ms；daemon 没运行时立即返回错误，页面按「daemon 未运行」处理。
+/// 周期性请求请放到后台线程（用 `name()` 取管道名，再调 `ipc_client::request`）。
 pub struct PipeClient {
     name: String,
 }
@@ -120,15 +120,11 @@ impl PipeClient {
         }
     }
 
-    #[allow(dead_code, reason = "管道客户端接入前暂未使用")]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    pub fn request(&self, _req: &Request) -> io::Result<Response> {
-        Err(io::Error::new(
-            io::ErrorKind::NotConnected,
-            "管道客户端尚未接入",
-        ))
+    pub fn request(&self, req: &Request) -> io::Result<Response> {
+        crate::ipc_client::request(&self.name, req, crate::ipc_client::DEFAULT_TIMEOUT)
     }
 }

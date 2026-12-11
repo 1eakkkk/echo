@@ -7,6 +7,7 @@
 
 mod app;
 mod fonts;
+mod ipc_client;
 mod pages;
 mod placement;
 mod single_instance;

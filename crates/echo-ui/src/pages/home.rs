@@ -1,21 +1,322 @@
-//! 主页页（施工中）。页面开发者从这里开始：在 `ui/pages/home.slint` 的 `HomeData` 里
-//! 加属性 / 回调，在这里填数据。
+//! 主页（DESIGN.md 11.1）：问候、今日屏幕时间 + 时间色带、三张统计卡、最常用应用、本周。
+//!
+//! 数据流：进入主页时、以及窗口可见且主页在前台时每 5 秒，向后台线程（[`data::Worker`]）发一次刷新；
+//! 它用只读数据库查今日汇总，再通过管道向 daemon 要未落盘的增量并合并，整理成 [`view::HomeView`]，
+//! 用 `slint::invoke_from_event_loop` 交回界面线程写入 `HomeData`。daemon 没运行时静默忽略。
 
+mod data;
+mod png;
+mod view;
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::Duration;
 
-use slint::ComponentHandle;
+use echo_core::convert::lines::TimeOfDay;
+use echo_core::daytime::SystemTz;
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
 
 use crate::app::AppCtx;
-use crate::{AppWindow, HomeData, Page};
+use crate::{
+    AppWindow, BoboPose, HomeAppRow, HomeData, HomeTimelineSegment, HomeWeekDay, Page, Router,
+};
+
+const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
+/// 点「启动」后等 daemon 建好管道再刷新
+const DAEMON_START_WAIT: Duration = Duration::from_millis(1500);
+
+struct HomeState {
+    ui: slint::Weak<AppWindow>,
+    ctx: Rc<AppCtx>,
+    tx: RefCell<Option<mpsc::Sender<data::Job>>>,
+    /// 有一次刷新还没回来时不再发新的
+    busy: Cell<bool>,
+    icons: RefCell<HashMap<i64, Image>>,
+    timeline: Rc<VecModel<HomeTimelineSegment>>,
+    ticks: Rc<VecModel<slint::SharedString>>,
+    apps: Rc<VecModel<HomeAppRow>>,
+    week: Rc<VecModel<HomeWeekDay>>,
+    timer: slint::Timer,
+}
+
+thread_local! {
+    /// 后台线程的结果通过 `invoke_from_event_loop` 回到界面线程后，在这里找到页面状态。
+    static STATE: RefCell<Option<Rc<HomeState>>> = const { RefCell::new(None) };
+}
 
 pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
-    let weak = ui.as_weak();
-    ctx.on_page_shown(move |page| {
-        if page != Page::Home {
+    let state = Rc::new(HomeState {
+        ui: ui.as_weak(),
+        ctx: ctx.clone(),
+        tx: RefCell::new(None),
+        busy: Cell::new(false),
+        icons: RefCell::new(HashMap::new()),
+        timeline: Rc::new(VecModel::default()),
+        ticks: Rc::new(VecModel::default()),
+        apps: Rc::new(VecModel::default()),
+        week: Rc::new(VecModel::default()),
+        timer: slint::Timer::default(),
+    });
+    STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+
+    let data = ui.global::<HomeData>();
+    data.set_timeline(ModelRc::from(state.timeline.clone()));
+    data.set_timeline_ticks(ModelRc::from(state.ticks.clone()));
+    data.set_top_apps(ModelRc::from(state.apps.clone()));
+    data.set_week(ModelRc::from(state.week.clone()));
+    sync_model(
+        &state.ticks,
+        view::ticks(ctx.config().day_start())
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+    );
+    // 问候语只依赖钟点，先填上，查询回来之前标题就不是空的
+    let tod = TimeOfDay::at(now_unix(), &SystemTz);
+    data.set_greeting(tod.greeting().into());
+    data.set_bobo_pose(pose(tod));
+
+    {
+        let weak = Rc::downgrade(&state);
+        data.on_start_daemon(move || {
+            if let Some(state) = weak.upgrade() {
+                state.start_daemon();
+            }
+        });
+    }
+
+    {
+        let weak = Rc::downgrade(&state);
+        ctx.on_page_shown(move |page| {
+            if page == Page::Home
+                && let Some(state) = weak.upgrade()
+            {
+                state.refresh();
+            }
+        });
+    }
+
+    let weak = Rc::downgrade(&state);
+    state
+        .timer
+        .start(slint::TimerMode::Repeated, REFRESH_INTERVAL, move || {
+            if let Some(state) = weak.upgrade()
+                && state.should_auto_refresh()
+            {
+                state.refresh();
+            }
+        });
+}
+
+fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// 时段 → 波波的插画（与 `echo_core::convert` 的设定一致）。
+fn pose(tod: TimeOfDay) -> BoboPose {
+    match tod.bobo_illustration() {
+        "bobo-tea" => BoboPose::Tea,
+        "bobo-wave" => BoboPose::Wave,
+        "bobo-idle" => BoboPose::Idle,
+        "bobo-blanket" => BoboPose::Blanket,
+        "bobo-nap" => BoboPose::Nap,
+        _ => BoboPose::Wave,
+    }
+}
+
+/// 主窗口可见且没有最小化。
+fn window_visible() -> bool {
+    match crate::window::hwnd() {
+        // SAFETY: 只读窗口状态，句柄失效时返回 0
+        Some(hwnd) => unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 },
+        None => false,
+    }
+}
+
+impl HomeState {
+    fn should_auto_refresh(&self) -> bool {
+        let Some(ui) = self.ui.upgrade() else {
+            return false;
+        };
+        ui.global::<Router>().get_current() == Page::Home && window_visible()
+    }
+
+    fn refresh(&self) {
+        if self.busy.get() {
             return;
         }
-        let Some(ui) = weak.upgrade() else { return };
-        // TODO(阶段 3)：查询数据并写入 HomeData
-        ui.global::<HomeData>().set_loading(false);
-    });
+        let job = data::Job {
+            day_start: self.ctx.config().day_start(),
+            pipe_name: self.ctx.pipe.name().to_string(),
+        };
+        let mut tx = self.tx.borrow_mut();
+        let sender = tx.get_or_insert_with(spawn_worker);
+        if sender.send(job).is_err() {
+            // 后台线程意外退出：下次重新起一个
+            *tx = None;
+            return;
+        }
+        self.busy.set(true);
+    }
+
+    fn start_daemon(self: &Rc<Self>) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let path = std::env::current_exe().map(|exe| exe.with_file_name("EchoDaemon.exe"));
+        match path.and_then(|p| std::process::Command::new(p).spawn()) {
+            Ok(_) => {
+                echo_core::log_info!("主页：已启动 EchoDaemon.exe");
+                ui.global::<HomeData>().set_daemon_starting(true);
+                let weak = Rc::downgrade(self);
+                slint::Timer::single_shot(DAEMON_START_WAIT, move || {
+                    if let Some(state) = weak.upgrade() {
+                        state.refresh();
+                    }
+                });
+            }
+            Err(e) => echo_core::log_error!("主页：启动 EchoDaemon.exe 失败：{e}"),
+        }
+    }
+
+    fn apply(&self, out: data::Output) {
+        self.busy.set(false);
+        let Some(ui) = self.ui.upgrade() else { return };
+        {
+            let mut icons = self.icons.borrow_mut();
+            for (id, px) in out.icons {
+                if let Some((w, h, rgba)) = px {
+                    let buf = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h);
+                    icons.insert(id, Image::from_rgba8(buf));
+                }
+            }
+        }
+        let v = out.view;
+        let d = ui.global::<HomeData>();
+        d.set_greeting(v.greeting.into());
+        d.set_together(v.together.into());
+        d.set_bobo_pose(pose(v.time_of_day));
+        d.set_bobo_line(v.bobo_line.into());
+        d.set_daemon_running(v.daemon_running);
+        if v.daemon_running {
+            d.set_daemon_starting(false);
+        }
+        d.set_has_data(v.has_data);
+        d.set_screen_hours(v.screen_hours);
+        d.set_screen_minutes(v.screen_minutes);
+        d.set_screen_compare(v.compare.into());
+        d.set_keys(v.keys as f32);
+        d.set_clicks(v.clicks as f32);
+        d.set_mileage(v.mileage);
+        d.set_mileage_decimals(v.mileage_decimals);
+        d.set_mileage_unit(v.mileage_unit.into());
+        d.set_key_hint(v.key_hint.into());
+        d.set_click_hint(v.click_hint.into());
+        d.set_mileage_hint(v.mileage_hint.into());
+        d.set_week_caption(v.week_caption.into());
+
+        sync_model(
+            &self.timeline,
+            v.timeline
+                .into_iter()
+                .map(|s| HomeTimelineSegment {
+                    start: s.start,
+                    end: s.end,
+                    app_id: s.app_id as i32,
+                    tip: s.tip.into(),
+                })
+                .collect(),
+        );
+        sync_model(&self.ticks, v.ticks.into_iter().map(Into::into).collect());
+        let icons = self.icons.borrow();
+        sync_model(
+            &self.apps,
+            v.apps
+                .into_iter()
+                .map(|a| {
+                    let icon = icons.get(&a.app_id).cloned();
+                    HomeAppRow {
+                        app_id: a.app_id as i32,
+                        initial: a
+                            .name
+                            .chars()
+                            .next()
+                            .map(String::from)
+                            .unwrap_or_default()
+                            .into(),
+                        name: a.name.into(),
+                        has_icon: icon.is_some(),
+                        icon: icon.unwrap_or_default(),
+                        duration: a.duration.into(),
+                        percent: a.percent.into(),
+                        share: a.share,
+                    }
+                })
+                .collect(),
+        );
+        sync_model(
+            &self.week,
+            v.week
+                .into_iter()
+                .map(|w| HomeWeekDay {
+                    label: w.label.into(),
+                    value: w.value,
+                    tip: w.tip.into(),
+                    today: w.today,
+                    future: w.future,
+                })
+                .collect(),
+        );
+        d.set_loading(false);
+    }
+}
+
+/// 起后台线程：串行处理刷新请求（积压时只做最新的一次），结果交回界面线程。
+fn spawn_worker() -> mpsc::Sender<data::Job> {
+    let (tx, rx) = mpsc::channel::<data::Job>();
+    let spawned = std::thread::Builder::new()
+        .name("home-data".into())
+        .spawn(move || {
+            let mut worker = data::Worker::default();
+            while let Ok(mut job) = rx.recv() {
+                while let Ok(newer) = rx.try_recv() {
+                    job = newer;
+                }
+                let out = worker.run(&job);
+                let sent = slint::invoke_from_event_loop(move || {
+                    STATE.with(|s| {
+                        if let Some(state) = s.borrow().as_ref() {
+                            state.apply(out);
+                        }
+                    });
+                });
+                if sent.is_err() {
+                    break; // 事件循环已经结束
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        echo_core::log_error!("主页：启动后台查询线程失败：{e}");
+    }
+    tx
+}
+
+/// 原地更新模型：逐行比较，只改变了的行，避免重建列表打断动画。
+fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
+    let old = model.row_count();
+    for (i, item) in items.iter().enumerate() {
+        if i < old {
+            if model.row_data(i).as_ref() != Some(item) {
+                model.set_row_data(i, item.clone());
+            }
+        } else {
+            model.push(item.clone());
+        }
+    }
+    for i in (items.len()..old).rev() {
+        model.remove(i);
+    }
 }
