@@ -4,6 +4,26 @@
 //! - 键鼠计数按 `minute_ts ∈ [start, end)` 统计；
 //! - 结果再用 [`crate::ipc::LiveDelta`] 合并 daemon 内存里尚未落盘的部分。
 
+pub mod app_detail;
+pub mod keyboard;
+pub mod period;
+pub mod together;
+
+#[cfg(test)]
+mod ext_tests;
+
+pub use app_detail::{AppDetail, FocusStreak, app_detail, longest_focus};
+pub use keyboard::{
+    KeyHeat, KeyboardSummary, MouseSummary, key_heatmap, keyboard_summary, mouse_summary,
+    top_shortcuts, vk_name,
+};
+pub use period::{
+    AppShare, HeatDay, PeriodCompare, PeriodSummary, StackedDay, StackedDays, app_daily_series,
+    app_shares, app_trends, compare_previous, daily_average, daily_series, heat_level,
+    month_heatmap, period_summary, stacked_days,
+};
+pub use together::{days_together, set_installed_at, together_since};
+
 use std::collections::HashMap;
 
 use rusqlite::{Connection, params};

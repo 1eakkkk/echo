@@ -251,6 +251,8 @@ impl Default for Sedentary {
 pub struct EyeCare {
     pub enabled: bool,
     pub interval_minutes: u32,
+    /// 每次看远处多少秒（文案里用）
+    pub look_away_secs: u32,
 }
 
 impl Default for EyeCare {
@@ -258,6 +260,7 @@ impl Default for EyeCare {
         EyeCare {
             enabled: false,
             interval_minutes: 20,
+            look_away_secs: 20,
         }
     }
 }
@@ -318,6 +321,8 @@ pub struct Rituals {
     pub holidays: bool,
     /// 生日（`MM-DD`），用于节日彩蛋；不填就不触发
     pub birthday: Option<String>,
+    /// 前一天没有触发收工卡片时，在早安卡片里补上昨日回顾
+    pub recap_missed_wrap_up: bool,
 }
 
 impl Default for Rituals {
@@ -330,6 +335,7 @@ impl Default for Rituals {
             milestones: true,
             holidays: true,
             birthday: None,
+            recap_missed_wrap_up: true,
         }
     }
 }
@@ -347,6 +353,26 @@ pub struct Dnd {
     pub quiet_hours: bool,
     pub quiet_start: ClockTime,
     pub quiet_end: ClockTime,
+    /// 推迟的提醒最多等多少分钟，过期就不再弹（避免看完一部电影后弹出两小时前的久坐提醒）
+    pub max_defer_minutes: u32,
+}
+
+impl Dnd {
+    /// 本地时刻（当天第几分钟）是否在安静时段内（支持跨午夜，例如 22:00–8:00）。
+    pub fn in_quiet_hours(&self, minute_of_day: u32) -> bool {
+        if !self.quiet_hours {
+            return false;
+        }
+        let (a, b) = (
+            self.quiet_start.minutes_of_day(),
+            self.quiet_end.minutes_of_day(),
+        );
+        if a <= b {
+            (a..b).contains(&minute_of_day)
+        } else {
+            minute_of_day >= a || minute_of_day < b
+        }
+    }
 }
 
 impl Default for Dnd {
@@ -357,6 +383,7 @@ impl Default for Dnd {
             quiet_hours: false,
             quiet_start: ClockTime::new(22, 0),
             quiet_end: ClockTime::new(8, 0),
+            max_defer_minutes: 30,
         }
     }
 }
@@ -425,6 +452,24 @@ mod tests {
         assert!(c.reminders.app_limits.is_empty());
         assert!(c.rituals.morning && c.rituals.wrap_up);
         assert!(c.dnd.when_fullscreen);
+        assert_eq!(c.dnd.max_defer_minutes, 30);
+        assert!(c.rituals.recap_missed_wrap_up);
+        assert_eq!(c.reminders.eye.look_away_secs, 20);
+    }
+
+    #[test]
+    fn quiet_hours_wrap_midnight() {
+        let mut d = Dnd::default();
+        assert!(!d.in_quiet_hours(23 * 60));
+        d.quiet_hours = true;
+        assert!(d.in_quiet_hours(23 * 60));
+        assert!(d.in_quiet_hours(7 * 60 + 59));
+        assert!(!d.in_quiet_hours(8 * 60));
+        assert!(!d.in_quiet_hours(12 * 60));
+        d.quiet_start = ClockTime::new(12, 0);
+        d.quiet_end = ClockTime::new(13, 0);
+        assert!(d.in_quiet_hours(12 * 60 + 30));
+        assert!(!d.in_quiet_hours(23 * 60));
     }
 
     #[test]

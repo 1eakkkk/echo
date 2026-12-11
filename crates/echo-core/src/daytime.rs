@@ -197,12 +197,61 @@ pub fn local_hour(ts: i64, tz: &dyn TimeZone) -> u8 {
     (local.rem_euclid(SECS_PER_DAY) / 3600) as u8
 }
 
+/// 本地时间是当天的第几秒（0–86399）。
+pub fn local_secs_of_day(ts: i64, tz: &dyn TimeZone) -> i64 {
+    (ts + i64::from(tz.offset_at(ts))).rem_euclid(SECS_PER_DAY)
+}
+
+/// 本地日历日期（不考虑一天的起点，0:00 换日）。节日判断用。
+pub fn local_date(ts: i64, tz: &dyn TimeZone) -> Date {
+    logical_day(ts, DayStart::new(0, 0), tz)
+}
+
+/// 距逻辑日起点过了多少秒（0–86399）：起点 4:00 时，凌晨 1:00 返回 21 小时。
+pub fn secs_since_day_start(ts: i64, start: DayStart, tz: &dyn TimeZone) -> i64 {
+    (local_secs_of_day(ts, tz) - start.secs()).rem_euclid(SECS_PER_DAY)
+}
+
+/// `[first, last]` 的每一天（`last < first` 时为空）。
+pub fn days_between(first: Date, last: Date) -> Vec<Date> {
+    let mut out = Vec::new();
+    let mut d = first;
+    while d <= last {
+        out.push(d);
+        match d.next_day() {
+            Some(n) => d = n,
+            None => break,
+        }
+    }
+    out
+}
+
+/// 两个日期相差的天数（`b - a`）。
+pub fn days_diff(a: Date, b: Date) -> i64 {
+    epoch_days(b) - epoch_days(a)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use time::macros::{date, datetime};
 
     const CST: FixedOffset = FixedOffset(8 * 3600);
+
+    #[test]
+    fn local_helpers() {
+        let t = ts(datetime!(2026-12-11 01:30), 8 * 3600);
+        assert_eq!(local_secs_of_day(t, &CST), 5400);
+        assert_eq!(local_date(t, &CST), date!(2026 - 12 - 11));
+        assert_eq!(
+            secs_since_day_start(t, DayStart::default(), &CST),
+            21 * 3600 + 1800
+        );
+        let days = days_between(date!(2026 - 12 - 30), date!(2027 - 01 - 02));
+        assert_eq!(days.len(), 4);
+        assert!(days_between(date!(2026 - 12 - 30), date!(2026 - 12 - 01)).is_empty());
+        assert_eq!(days_diff(date!(2026 - 12 - 30), date!(2027 - 01 - 02)), 3);
+    }
 
     fn ts(dt: time::PrimitiveDateTime, offset_secs: i32) -> i64 {
         dt.assume_offset(UtcOffset::from_whole_seconds(offset_secs).unwrap())
