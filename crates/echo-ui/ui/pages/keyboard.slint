@@ -1,0 +1,29 @@
+// 键盘统计页。数据和回调放在 `KeyboardData`，Rust 侧在 src/pages/keyboard.rs 的 `setup()` 里接线。
+// 开发这个页面只需要改这个文件和 src/pages/keyboard.rs。
+
+import { Theme, Layout } from "../theme.slint";
+import { ScrollView, PageHeader, EmptyState } from "../components.slint";
+
+/// 键盘统计页的数据与回调（Rust：`ui.global::<KeyboardData>()`）。
+/// 待办：阶段 3 键盘统计页。
+export global KeyboardData {
+    /// 首次加载数据前为 true
+    in-out property <bool> loading;
+}
+
+export component KeyboardPage {
+    /// 当前是否显示（不可见时暂停动画）
+    in property <bool> active;
+
+    ScrollView {
+        PageHeader {
+            title: "键盘统计";
+            subtitle: "按键热力图、快捷键和鼠标里程";
+        }
+        EmptyState {
+            title: "键盘还在热身";
+            message: "我在数你敲下的每一下，热力图很快就好啦";
+            animate: root.active;
+        }
+    }
+}

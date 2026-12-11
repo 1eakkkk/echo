@@ -1,0 +1,19 @@
+// 页面路由。Rust 侧通过 `AppCtx::on_page_shown` 订阅页面切换（src/app.rs）。
+
+import { TooltipState } from "components/tooltip.slint";
+
+export enum Page { home, screen, keyboard, notifications, settings }
+
+export global Router {
+    in-out property <Page> current: Page.home;
+    /// 切换完成后触发（Rust 用来刷新对应页面的数据）
+    callback navigated(page: Page);
+
+    public function go(page: Page) {
+        TooltipState.shown = false;
+        if (current != page) {
+            current = page;
+            navigated(page);
+        }
+    }
+}

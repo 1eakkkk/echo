@@ -1,0 +1,172 @@
+// 卡片、进度条 / 横条、标签（chip）、键帽。
+
+import { Theme } from "../theme.slint";
+import { Label, Icon } from "basics.slint";
+import { Button, ButtonKind } from "button.slint";
+
+/// 卡片：surface + 1px border + shadow-card，圆角 12，内边距 20（`compact` 时 16）。
+/// 标题用 heading；标题右侧可以放一个文字按钮（`action-text`）。子元素竖向排列，间距 12。
+///
+/// ```slint
+/// Card {
+///     title: "最常用应用";
+///     action-text: "查看全部";
+///     action-clicked => { Router.go(Page.screen); }
+///     Label { text: "..."; }
+/// }
+/// ```
+export component Card inherits Rectangle {
+    in property <string> title;
+    in property <bool> compact;
+    in property <string> action-text;
+    /// 子元素之间的间距
+    in property <length> spacing: Theme.space-12;
+    callback action-clicked();
+
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    border-radius: Theme.radius-lg;
+    drop-shadow-offset-x: Theme.shadow-card.x;
+    drop-shadow-offset-y: Theme.shadow-card.y;
+    drop-shadow-blur: Theme.shadow-card.blur;
+    drop-shadow-color: Theme.shadow-card.color;
+
+    VerticalLayout {
+        padding: root.compact ? Theme.space-16 : Theme.space-20;
+        spacing: root.spacing;
+
+        if root.title != "" || root.action-text != "": HorizontalLayout {
+            spacing: Theme.space-8;
+            cross-axis-alignment: center;
+            min-height: Theme.heading.line-height;
+
+            Label {
+                text: root.title;
+                style: Theme.heading;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.action-text != "": Button {
+                kind: ButtonKind.text;
+                text: root.action-text;
+                height: 24px;
+                clicked => { root.action-clicked(); }
+            }
+        }
+
+        @children
+    }
+}
+
+/// 进度条 / 占比横条：高 6，全圆角，轨道 surface-2。`value` 取 0–1，变化时 400ms 生长。
+export component ProgressBar {
+    in property <float> value;
+    in property <brush> color: Theme.accent;
+    in property <brush> track: Theme.surface-2;
+
+    height: 6px;
+    min-width: 24px;
+    horizontal-stretch: 1;
+
+    accessible-role: progress-indicator;
+    accessible-value: round(max(0, min(1, root.value)) * 100) + "%";
+
+    Rectangle {
+        background: root.track;
+        border-radius: self.height / 2;
+    }
+
+    Rectangle {
+        x: 0;
+        height: parent.height;
+        // 有值时至少保留一个圆点，避免出现「看不见的 0.1%」
+        width: root.value <= 0 ? 0px : max(root.height, root.width * min(1, root.value));
+        background: root.color;
+        border-radius: self.height / 2;
+        animate width { duration: Theme.move-number; easing: Theme.ease; }
+    }
+}
+
+export enum ChipTone { neutral, accent, success, warning, danger }
+
+/// 标签：高 22，全圆角，caption 字号；默认 surface-2 底 + text-2 字，表示状态时用对应的浅底和前景色。
+/// 环比数据一律用 neutral，不用红绿色评判好坏。
+export component Chip {
+    in property <string> text;
+    in property <image> icon;
+    in property <ChipTone> tone: ChipTone.neutral;
+
+    property <color> fg: root.tone == ChipTone.accent ? Theme.accent-strong
+        : root.tone == ChipTone.success ? Theme.success
+        : root.tone == ChipTone.warning ? Theme.warning
+        : root.tone == ChipTone.danger ? Theme.danger
+        : Theme.text-2;
+    property <color> bg: root.tone == ChipTone.accent ? Theme.accent-soft
+        : root.tone == ChipTone.success ? Theme.success-soft
+        : root.tone == ChipTone.warning ? Theme.warning-soft
+        : root.tone == ChipTone.danger ? Theme.danger-soft
+        : Theme.surface-2;
+
+    height: 22px;
+    horizontal-stretch: 0;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    Rectangle {
+        background: root.bg;
+        border-radius: self.height / 2;
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-8;
+        padding-right: Theme.space-8;
+        spacing: Theme.space-4;
+        cross-axis-alignment: center;
+
+        if root.icon.width > 0: Icon {
+            source: root.icon;
+            size: 12px;
+            color: root.fg;
+        }
+        Label {
+            text: root.text;
+            style: Theme.caption;
+            color: root.fg;
+        }
+    }
+}
+
+/// 键帽：surface-2 底 + 1px border-strong，圆角 4，caption 字号的 Medium 字重，高 22。
+///
+/// ```slint
+/// HorizontalLayout { spacing: 4px; Keycap { text: "Ctrl"; } Keycap { text: "C"; } }
+/// ```
+export component Keycap {
+    in property <string> text;
+
+    height: 22px;
+    min-width: 22px;
+    horizontal-stretch: 0;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+
+    Rectangle {
+        background: Theme.surface-2;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        border-radius: Theme.radius-xs;
+    }
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        alignment: center;
+        Label {
+            text: root.text;
+            style: Theme.caption;
+            font-weight: Theme.weight-medium;
+            horizontal-alignment: center;
+        }
+    }
+}

@@ -1,0 +1,29 @@
+// 通知管理页。数据和回调放在 `NotificationsData`，Rust 侧在 src/pages/notifications.rs 的 `setup()` 里接线。
+// 开发这个页面只需要改这个文件和 src/pages/notifications.rs。
+
+import { Theme, Layout } from "../theme.slint";
+import { ScrollView, PageHeader, EmptyState } from "../components.slint";
+
+/// 通知管理页的数据与回调（Rust：`ui.global::<NotificationsData>()`）。
+/// 待办：阶段 4 通知管理页。
+export global NotificationsData {
+    /// 首次加载数据前为 true
+    in-out property <bool> loading;
+}
+
+export component NotificationsPage {
+    /// 当前是否显示（不可见时暂停动画）
+    in property <bool> active;
+
+    ScrollView {
+        PageHeader {
+            title: "通知管理";
+            subtitle: "提醒、仪式和免打扰";
+        }
+        EmptyState {
+            title: "提醒还没准备好";
+            message: "我在练习怎么温柔地提醒你休息，过阵子再来看看吧";
+            animate: root.active;
+        }
+    }
+}

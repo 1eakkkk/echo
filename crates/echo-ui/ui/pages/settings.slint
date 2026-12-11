@@ -1,0 +1,140 @@
+// 设置页。数据和回调放在 `SettingsData`，Rust 侧在 src/pages/settings.rs 的 `setup()` 里接线。
+// 目前只有「外观」一组（强调色、主题，点击后立即生效），其余分组在阶段 3 补齐。
+
+import { Theme } from "../theme.slint";
+import { ScrollView, PageHeader, EmptyState, Card, Label, Divider, SegmentedControl, Icon, Icons, Tooltip, FocusRing, KeyboardFocus } from "../components.slint";
+
+/// 设置页的数据与回调（Rust：`ui.global::<SettingsData>()`）。
+export global SettingsData {
+    /// 当前强调色预设 0–5（与 AccentPreset::ALL 顺序一致）
+    in-out property <int> accent-index;
+    /// 主题：0 浅色 / 1 深色 / 2 跟随系统
+    in-out property <int> theme-index: 2;
+    callback set-accent(index: int);
+    callback set-theme(index: int);
+}
+
+component AccentSwatch {
+    in property <int> index;
+    in property <string> name;
+    in property <bool> selected;
+    callback clicked();
+
+    width: 28px;
+    height: 28px;
+
+    accessible-role: radio-button;
+    accessible-label: root.name;
+    accessible-checked: root.selected;
+    accessible-checkable: true;
+    accessible-action-default => { root.clicked(); }
+
+    // 外环（选中时）
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: root.selected ? 2px : 0px;
+        border-color: Theme.dark ? Theme.accent-presets[root.index].accent-dark : Theme.accent-presets[root.index].accent;
+    }
+
+    Rectangle {
+        x: root.selected ? 4px : 2px;
+        y: self.x;
+        width: parent.width - 2 * self.x;
+        height: self.width;
+        border-radius: self.height / 2;
+        background: Theme.dark ? Theme.accent-presets[root.index].accent-dark : Theme.accent-presets[root.index].accent;
+        animate x { duration: Theme.move-fast; easing: Theme.ease; }
+
+        if root.selected: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: Icons.check;
+            size: 14px;
+            color: Theme.accent-presets[root.index].on-accent;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    focus := KeyboardFocus {
+        activated => { root.clicked(); }
+    }
+    FocusRing { show: focus.show-ring; radius: root.height / 2; }
+    Tooltip { text: root.name; active: ta.has-hover; }
+}
+
+/// 设置行：左边标题 + 说明，右边放控件（子元素）。行高 56。
+export component SettingRow {
+    in property <string> title;
+    in property <string> description;
+
+    min-height: 56px;
+
+    HorizontalLayout {
+        spacing: Theme.space-16;
+        cross-axis-alignment: center;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Label { text: root.title; style: Theme.body; }
+            if root.description != "": Label {
+                text: root.description;
+                style: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
+export component SettingsPage {
+    in property <bool> active;
+
+    property <[string]> accent-names: ["杏橘", "薄荷", "晴空", "莓果", "琥珀", "石墨"];
+
+    ScrollView {
+        max-content-width: 760px;
+
+        PageHeader { title: "设置"; }
+
+        Card {
+            title: "外观";
+            spacing: 0;
+
+            SettingRow {
+                title: "强调色";
+                description: "导航、按钮和图表的主色，点击后立即生效";
+                HorizontalLayout {
+                    spacing: Theme.space-8;
+                    for name[i] in root.accent-names: AccentSwatch {
+                        index: i;
+                        name: name;
+                        selected: SettingsData.accent-index == i;
+                        clicked => { SettingsData.set-accent(i); }
+                    }
+                }
+            }
+            Divider { }
+            SettingRow {
+                title: "主题";
+                SegmentedControl {
+                    items: ["浅色", "深色", "跟随系统"];
+                    segment-width: 80px;
+                    current-index: SettingsData.theme-index;
+                    changed(i) => { SettingsData.set-theme(i); }
+                }
+            }
+        }
+
+        EmptyState {
+            min-height: 240px;
+            title: "更多设置在路上";
+            message: "记录、隐私和通用设置我还在整理，先把颜色挑个喜欢的吧";
+            animate: root.active;
+        }
+    }
+}

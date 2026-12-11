@@ -1,0 +1,29 @@
+// 主页页。数据和回调放在 `HomeData`，Rust 侧在 src/pages/home.rs 的 `setup()` 里接线。
+// 开发这个页面只需要改这个文件和 src/pages/home.rs。
+
+import { Theme, Layout } from "../theme.slint";
+import { ScrollView, PageHeader, EmptyState } from "../components.slint";
+
+/// 主页页的数据与回调（Rust：`ui.global::<HomeData>()`）。
+/// 待办：2.13 主页：问候、今日屏幕时间、统计卡、最常用应用、本周。
+export global HomeData {
+    /// 首次加载数据前为 true
+    in-out property <bool> loading;
+}
+
+export component HomePage {
+    /// 当前是否显示（不可见时暂停动画）
+    in property <bool> active;
+
+    ScrollView {
+        PageHeader {
+            title: "主页";
+            subtitle: "";
+        }
+        EmptyState {
+            title: "今天的故事还在写";
+            message: "我正在把主页搭起来，很快就能和你一起回顾今天啦";
+            animate: root.active;
+        }
+    }
+}

@@ -1,0 +1,222 @@
+// 侧边栏导航项与自绘标题栏。
+
+import { Theme } from "../theme.slint";
+import { Label, Icon, FocusRing, KeyboardFocus } from "basics.slint";
+import { Tooltip } from "tooltip.slint";
+
+/// 侧边栏导航项（DESIGN.md 5）：高 36，圆角 8，左右内边距 12，图标与文字间距 12。
+/// 选中：accent-soft 底 + 左侧 3×16 accent 竖条 + accent-strong 图标和文字（Medium）；悬停：surface-hover。
+export component NavItem {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> selected;
+    /// 悬停提示里显示的快捷键，例如 "Ctrl+1"
+    in property <string> shortcut;
+    callback clicked();
+
+    height: Theme.nav-item-height;
+
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        border-radius: Theme.radius-md;
+        background: root.selected ? Theme.accent-soft
+            : ta.pressed ? Theme.surface-pressed
+            : ta.has-hover ? Theme.surface-hover
+            : Theme.transparent;
+        animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+    }
+
+    // 选中竖条：从中间长出来
+    Rectangle {
+        x: 0;
+        width: 3px;
+        height: root.selected ? 16px : 0px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 1.5px;
+        background: Theme.accent;
+        animate height { duration: Theme.move-state; easing: Theme.ease; }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-12;
+        spacing: Theme.space-12;
+        cross-axis-alignment: center;
+
+        Icon {
+            source: root.icon;
+            color: root.selected ? Theme.accent-strong : ta.has-hover ? Theme.text : Theme.text-2;
+            animate color { duration: Theme.dur-micro; easing: Theme.ease; }
+        }
+        Label {
+            horizontal-stretch: 1;
+            text: root.text;
+            style: root.selected ? Theme.body-strong : Theme.body;
+            color: root.selected ? Theme.accent-strong : ta.has-hover ? Theme.text : Theme.text-2;
+            animate color { duration: Theme.dur-micro; easing: Theme.ease; }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    focus := KeyboardFocus {
+        activated => { root.clicked(); }
+    }
+
+    FocusRing { show: focus.show-ring; radius: Theme.radius-md; }
+    Tooltip { text: root.shortcut; active: ta.has-hover && !root.selected; }
+}
+
+/// 窗口状态与操作。Rust 侧（src/window.rs）负责写入状态、实现回调。
+export global Chrome {
+    /// 窗口是否最大化（决定最大化 / 还原图标）
+    in-out property <bool> maximized;
+    /// 窗口是否为前台活动窗口（非活动时标题栏图标变淡）
+    in-out property <bool> active: true;
+    /// 最大化按钮区域由系统命中测试（HTMAXBUTTON，Win11 贴靠布局菜单），鼠标消息不经过 Slint，
+    /// 悬停 / 按下状态由 Rust 从 WM_NC* 消息同步过来。
+    in-out property <bool> max-hover;
+    in-out property <bool> max-pressed;
+
+    callback minimize();
+    callback toggle-maximize();
+    callback close();
+}
+
+enum CaptionKind { minimize, maximize, close }
+
+component CaptionButton {
+    in property <CaptionKind> kind;
+    /// 由外部（Rust 的 WM_NC* 处理）同步的悬停 / 按下状态，只用于最大化按钮
+    in property <bool> external-hover;
+    in property <bool> external-down;
+    callback clicked();
+
+    property <bool> hover: ta.has-hover || root.external-hover;
+    property <bool> down: ta.pressed || root.external-down;
+    property <bool> is-close: root.kind == CaptionKind.close;
+    property <color> bg: root.is-close
+        ? (root.down ? Theme.close-pressed : root.hover ? Theme.close-hover : Theme.transparent)
+        : (root.down ? Theme.surface-pressed : root.hover ? Theme.surface-hover : Theme.transparent);
+    property <color> fg: root.is-close && (root.hover || root.down) ? Theme.white
+        : Chrome.active ? Theme.text : Theme.text-3;
+    /// 图标是 10×10 的线性符号，1px 线宽（与 Windows 标题栏一致的克制尺寸）
+    property <length> glyph: 10px;
+
+    width: Theme.caption-button-width;
+    height: Theme.titlebar-height;
+
+    accessible-role: button;
+    accessible-label: root.kind == CaptionKind.minimize ? "最小化"
+        : root.kind == CaptionKind.close ? "关闭"
+        : Chrome.maximized ? "还原" : "最大化";
+    accessible-action-default => { root.clicked(); }
+
+    Rectangle {
+        background: root.bg;
+        animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+    }
+
+    Rectangle {
+        x: (parent.width - root.glyph) / 2;
+        y: (parent.height - root.glyph) / 2;
+        width: root.glyph;
+        height: root.glyph;
+
+        // 最小化：一条横线
+        if root.kind == CaptionKind.minimize: Rectangle {
+            x: 0;
+            y: 5px;
+            width: parent.width;
+            height: 1px;
+            background: root.fg;
+        }
+
+        // 最大化：圆角方框
+        if root.kind == CaptionKind.maximize && !Chrome.maximized: Rectangle {
+            border-width: 1px;
+            border-radius: 1.5px;
+            border-color: root.fg;
+        }
+
+        // 还原：前面一个方框 + 后面方框露出的「┐」
+        if root.kind == CaptionKind.maximize && Chrome.maximized: Rectangle {
+            Rectangle {
+                x: 0;
+                y: 2px;
+                width: 8px;
+                height: 8px;
+                border-width: 1px;
+                border-radius: 1.5px;
+                border-color: root.fg;
+            }
+            Path {
+                x: 0;
+                y: 0;
+                width: 10px;
+                height: 10px;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                commands: "M 2.5 2 L 2.5 0.5 L 9.5 0.5 L 9.5 7.5 L 8 7.5";
+                stroke: root.fg;
+                stroke-width: 1px;
+            }
+        }
+
+        // 关闭：叉
+        if root.kind == CaptionKind.close: Path {
+            x: 0;
+            y: 0;
+            width: 10px;
+            height: 10px;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            commands: "M 0.5 0.5 L 9.5 9.5 M 9.5 0.5 L 0.5 9.5";
+            stroke: root.fg;
+            stroke-width: 1px;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+/// 自绘标题栏（高 40）：右侧最小化 / 最大化 / 关闭，每个 46×40。空白处由系统命中测试为可拖动区域。
+/// 注意：窗口顶部 40px 高的整条区域（包括侧边栏顶部）除了这三个按钮都是拖动区，不接收鼠标，
+/// 不要在里面放可交互元素（src/window.rs 的命中测试按这个约定计算）。
+export component TitleBar {
+    height: Theme.titlebar-height;
+
+    HorizontalLayout {
+        alignment: end;
+        spacing: 0;
+
+        CaptionButton {
+            kind: CaptionKind.minimize;
+            clicked => { Chrome.minimize(); }
+        }
+        CaptionButton {
+            kind: CaptionKind.maximize;
+            external-hover: Chrome.max-hover;
+            external-down: Chrome.max-pressed;
+            // 正常情况下这里收不到鼠标（HTMAXBUTTON）；万一子类化失败，Slint 自己的点击仍然可用
+            clicked => { Chrome.toggle-maximize(); }
+        }
+        CaptionButton {
+            kind: CaptionKind.close;
+            clicked => { Chrome.close(); }
+        }
+    }
+}

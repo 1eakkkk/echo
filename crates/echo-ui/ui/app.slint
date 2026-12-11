@@ -1,0 +1,207 @@
+// Echo 主窗口：侧边栏 + 标题栏 + 页面路由（DESIGN.md 5）。
+//
+// 新页面的约定见 crates/echo-ui/README.md：每个页面 `pages/<page>.slint` 导出 `<Page>Page` 组件和
+// `<Page>Data` 全局；在这里 import 并 export `<Page>Data`，Rust 才能访问。
+
+import { Theme, Layout } from "theme.slint";
+import { Page, Router } from "router.slint";
+import { Label, NavItem, TitleBar, Chrome, Icons, TooltipLayer, TooltipState, Divider, VDivider } from "components.slint";
+import { HomePage, HomeData } from "pages/home.slint";
+import { ScreenPage, ScreenData } from "pages/screen.slint";
+import { KeyboardPage, KeyboardData } from "pages/keyboard.slint";
+import { NotificationsPage, NotificationsData } from "pages/notifications.slint";
+import { SettingsPage, SettingsData } from "pages/settings.slint";
+
+export { Theme, Layout, Page, Router, Chrome, TooltipState }
+export { HomeData, ScreenData, KeyboardData, NotificationsData, SettingsData }
+
+component Sidebar inherits Rectangle {
+    background: Theme.bg-sidebar;
+    width: Theme.sidebar-width;
+
+    VerticalLayout {
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-12;
+        padding-bottom: Theme.space-12;
+        spacing: 0;
+
+        // Logo + 字标。顶部 40px 属于拖动区（见 TitleBar 的说明）
+        HorizontalLayout {
+            height: 64px;
+            padding-left: 6px;
+            spacing: 10px;
+            cross-axis-alignment: center;
+
+            Image {
+                width: 32px;
+                height: 32px;
+                source: @image-url("../../../assets/logo.svg");
+                accessible-role: none;
+            }
+            Label {
+                text: "Echo";
+                font-size: 16px;
+                font-weight: Theme.weight-semibold;
+            }
+        }
+
+        Rectangle { height: Theme.space-8; }
+
+        VerticalLayout {
+            spacing: 2px;
+            NavItem {
+                icon: Icons.house;
+                text: "主页";
+                shortcut: "Ctrl+1";
+                selected: Router.current == Page.home;
+                clicked => { Router.go(Page.home); }
+            }
+            NavItem {
+                icon: Icons.monitor;
+                text: "屏幕使用";
+                shortcut: "Ctrl+2";
+                selected: Router.current == Page.screen;
+                clicked => { Router.go(Page.screen); }
+            }
+            NavItem {
+                icon: Icons.keyboard;
+                text: "键盘统计";
+                shortcut: "Ctrl+3";
+                selected: Router.current == Page.keyboard;
+                clicked => { Router.go(Page.keyboard); }
+            }
+            NavItem {
+                icon: Icons.bell;
+                text: "通知管理";
+                shortcut: "Ctrl+4";
+                selected: Router.current == Page.notifications;
+                clicked => { Router.go(Page.notifications); }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        Divider { }
+        Rectangle { height: Theme.space-8; }
+
+        NavItem {
+            icon: Icons.settings;
+            text: "设置";
+            shortcut: "Ctrl+,";
+            selected: Router.current == Page.settings;
+            clicked => { Router.go(Page.settings); }
+        }
+    }
+}
+
+/// 页面容器：切到它时淡入并上移 8px（系统关闭动画效果时只淡入），离开时立即隐藏。
+component PageHost {
+    in property <bool> active;
+
+    content := Rectangle {
+        y: Theme.page-shift;
+        width: root.width;
+        height: root.height;
+        opacity: 0;
+        visible: root.active;
+
+        @children
+    }
+
+    states [
+        shown when root.active: {
+            content.opacity: 1;
+            content.y: 0;
+            in {
+                animate content.opacity { duration: Theme.dur-page; easing: Theme.ease; }
+                animate content.y { duration: Theme.move-page; easing: Theme.ease; }
+            }
+        }
+    ]
+}
+
+export component AppWindow inherits Window {
+    title: "Echo";
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.body.size;
+    default-font-weight: Theme.weight-regular;
+    min-width: 960px;
+    min-height: 640px;
+    preferred-width: 1200px;
+    preferred-height: 780px;
+
+    init => {
+        Layout.window-width = self.width;
+        Layout.window-height = self.height;
+    }
+    changed width => { Layout.window-width = self.width; }
+    changed height => { Layout.window-height = self.height; }
+    changed active => {
+        // 窗口失去焦点时收起 tooltip
+        if (!self.active) { TooltipState.shown = false; }
+    }
+
+    property <bool> active: Chrome.active;
+
+    forward-focus: shortcuts;
+
+    shortcuts := FocusScope {
+        // capture：无论焦点在哪个控件上都先经过这里
+        capture-key-pressed(event) => {
+            if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta) {
+                if (event.text == "1") { Router.go(Page.home); return accept; }
+                if (event.text == "2") { Router.go(Page.screen); return accept; }
+                if (event.text == "3") { Router.go(Page.keyboard); return accept; }
+                if (event.text == "4") { Router.go(Page.notifications); return accept; }
+                if (event.text == ",") { Router.go(Page.settings); return accept; }
+            }
+            if (event.text == Key.Escape) {
+                TooltipState.shown = false;
+            }
+            reject
+        }
+
+        HorizontalLayout {
+            spacing: 0;
+
+            Sidebar { }
+            VDivider { }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 0;
+
+                TitleBar { }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+
+                    PageHost {
+                        active: Router.current == Page.home;
+                        HomePage { active: Router.current == Page.home; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.screen;
+                        ScreenPage { active: Router.current == Page.screen; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.keyboard;
+                        KeyboardPage { active: Router.current == Page.keyboard; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.notifications;
+                        NotificationsPage { active: Router.current == Page.notifications; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.settings;
+                        SettingsPage { active: Router.current == Page.settings; }
+                    }
+                }
+            }
+        }
+    }
+
+    TooltipLayer { }
+}

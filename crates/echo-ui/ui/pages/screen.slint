@@ -1,0 +1,29 @@
+// 屏幕使用页。数据和回调放在 `ScreenData`，Rust 侧在 src/pages/screen.rs 的 `setup()` 里接线。
+// 开发这个页面只需要改这个文件和 src/pages/screen.rs。
+
+import { Theme, Layout } from "../theme.slint";
+import { ScrollView, PageHeader, EmptyState } from "../components.slint";
+
+/// 屏幕使用页的数据与回调（Rust：`ui.global::<ScreenData>()`）。
+/// 待办：阶段 3 屏幕使用页。
+export global ScreenData {
+    /// 首次加载数据前为 true
+    in-out property <bool> loading;
+}
+
+export component ScreenPage {
+    /// 当前是否显示（不可见时暂停动画）
+    in property <bool> active;
+
+    ScrollView {
+        PageHeader {
+            title: "屏幕使用";
+            subtitle: "日 / 周 / 月的屏幕时间都会放在这里";
+        }
+        EmptyState {
+            title: "这里还在装修";
+            message: "屏幕时间的图表我正在一根一根地摆好，再等等我～";
+            animate: root.active;
+        }
+    }
+}
