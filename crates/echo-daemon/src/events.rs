@@ -1,0 +1,286 @@
+//! 事件处理：前台切换、锁屏 / 睡眠、暂停、配置重载、托盘菜单、管道请求。
+
+use echo_core::config::Config;
+use echo_core::daytime::{self, TimeZone};
+use echo_core::ipc::{DaemonStatus, PROTOCOL_VERSION, PauseFor, Request, Response};
+use echo_core::model::SysEventKind;
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    ASFW_ANY, AllowSetForegroundWindow, KillTimer, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
+    PBT_APMSUSPEND, PostQuitMessage, SetTimer, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+};
+
+use crate::app::{Daemon, META_PAUSE, TIMER_UWP};
+use crate::appinfo::{self, file_name};
+use crate::foreground::{self, Target};
+use crate::tray::{self, MenuModel, format_duration};
+use crate::win::{now_unix, sibling_exe};
+
+const UWP_RETRY_MS: u32 = 700;
+const UWP_MAX_RETRIES: u32 = 3;
+
+impl Daemon {
+    // ------------------------------------------------------------ 前台
+
+    pub fn on_foreground(&mut self, hwnd: HWND) {
+        let now = now_unix();
+        self.last_fg = hwnd;
+        match foreground::resolve(hwnd, self.own_pid) {
+            Target::Own => {}
+            Target::App(path) => {
+                self.stop_uwp_retry();
+                self.set_app_path(&path, now);
+            }
+            Target::PendingUwp(host) => {
+                if self.uwp_retries < UWP_MAX_RETRIES {
+                    self.uwp_retries += 1;
+                    self.rec.set_foreground(None, now);
+                    unsafe { SetTimer(self.hwnd, TIMER_UWP, UWP_RETRY_MS, None) };
+                } else {
+                    self.stop_uwp_retry();
+                    self.set_app_path(&host, now);
+                }
+            }
+            Target::Unknown => {
+                self.stop_uwp_retry();
+                self.rec.set_foreground(None, now);
+            }
+        }
+    }
+
+    pub fn on_uwp_retry(&mut self) {
+        unsafe { KillTimer(self.hwnd, TIMER_UWP) };
+        let hwnd = self.last_fg;
+        if !hwnd.is_null() {
+            self.on_foreground(hwnd);
+        }
+    }
+
+    fn stop_uwp_retry(&mut self) {
+        if self.uwp_retries > 0 {
+            self.uwp_retries = 0;
+            unsafe { KillTimer(self.hwnd, TIMER_UWP) };
+        }
+    }
+
+    fn set_app_path(&mut self, path: &str, now: i64) {
+        let name = file_name(path);
+        // 锁屏界面不算使用某个应用
+        if self.config.record.is_excluded(name) || name.eq_ignore_ascii_case("LockApp.exe") {
+            self.rec.set_foreground(None, now);
+            return;
+        }
+        let key = path.to_lowercase();
+        let id = match self.apps.get(&key) {
+            Some(&id) => Some(id),
+            None => {
+                let id = match self.db.find_app(path) {
+                    Ok(Some(id)) => Some(id),
+                    _ => self.db.ensure_app(&appinfo::describe(path), now).ok(),
+                };
+                if let Some(id) = id {
+                    self.apps.insert(key, id);
+                } else {
+                    echo_core::log_warn!("登记应用失败：{}", file_name(path));
+                }
+                id
+            }
+        };
+        self.rec.set_foreground(id, now);
+    }
+
+    // ------------------------------------------------------------ 会话 / 电源
+
+    pub fn on_session_change(&mut self, code: u32) {
+        let now = now_unix();
+        match code {
+            WTS_SESSION_LOCK => {
+                self.rec.push_event(SysEventKind::Lock, now);
+                let cut = self.commit_point(now);
+                self.rec.set_locked(true, cut);
+                self.input.reset();
+                self.flush(now, now);
+            }
+            WTS_SESSION_UNLOCK => {
+                self.rec.push_event(SysEventKind::Unlock, now);
+                self.input.reset();
+                self.rec.set_locked(false, now);
+                self.last_fg = std::ptr::null_mut(); // 下次 tick 重新确认前台
+            }
+            _ => {}
+        }
+    }
+
+    pub fn on_power(&mut self, event: u32) {
+        let now = now_unix();
+        match event {
+            PBT_APMSUSPEND if !self.rec.is_sleeping() => {
+                self.rec.push_event(SysEventKind::Sleep, now);
+                let cut = self.commit_point(now);
+                self.rec.set_sleeping(true, cut);
+                self.input.reset();
+                self.flush(now, now);
+            }
+            PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND if self.rec.is_sleeping() => {
+                self.rec.push_event(SysEventKind::Wake, now);
+                self.input.reset();
+                self.rec.set_sleeping(false, now);
+                self.last_fg = std::ptr::null_mut();
+            }
+            _ => {}
+        }
+    }
+
+    // ------------------------------------------------------------ 暂停 / 配置
+
+    pub fn pause(&mut self, dur: PauseFor) {
+        let now = now_unix();
+        let until = match dur {
+            PauseFor::Minutes(m) => now + m.max(1) as i64 * 60,
+            PauseFor::UntilTomorrow => {
+                let ds = self.config.day_start();
+                daytime::day_range(daytime::logical_day(now, ds, &self.tz), ds, &self.tz).1
+            }
+        };
+        self.paused_until = Some(until);
+        let _ = self.db.meta_set(META_PAUSE, &until.to_string());
+        self.rec.set_paused(true, now);
+        self.input.reset();
+        self.flush(now, now);
+        self.refresh_tray(now);
+        echo_core::log_info!("暂停记录到 {until}");
+    }
+
+    pub fn resume(&mut self, now: i64) {
+        self.paused_until = None;
+        let _ = self.db.meta_set(META_PAUSE, "");
+        self.rec.set_paused(false, now);
+        self.last_fg = std::ptr::null_mut();
+        self.refresh_tray(now);
+        echo_core::log_info!("恢复记录");
+    }
+
+    pub fn reload_config(&mut self) {
+        self.config = Config::load_or_default(&self.config_path);
+        self.rec.set_day_start(self.config.day_start());
+        self.last_fg = std::ptr::null_mut(); // 排除列表可能变了，重新判断当前前台
+        let fg = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        if !fg.is_null() {
+            self.on_foreground(fg);
+        }
+        echo_core::log_info!("已重新读取配置");
+    }
+
+    pub fn on_time_change(&mut self) {
+        self.tz.reload();
+        self.rec.invalidate_time();
+    }
+
+    // ------------------------------------------------------------ 托盘
+
+    pub fn menu_model(&self) -> MenuModel {
+        let now = now_unix();
+        let paused = self.paused_until.map(|u| {
+            let local = u + self.tz.offset_at(u) as i64;
+            let hour = local.rem_euclid(86_400) / 3600;
+            let minute = local.rem_euclid(3600) / 60;
+            let same_day = daytime::logical_day(u, self.config.day_start(), &self.tz)
+                == daytime::logical_day(now, self.config.day_start(), &self.tz);
+            let day = if same_day { "" } else { "明天 " };
+            format!("已暂停，{day}{hour}:{minute:02} 恢复")
+        });
+        MenuModel {
+            today: format!("今天 {}", format_duration(self.today_secs(now))),
+            paused,
+        }
+    }
+
+    /// 菜单命令；返回 `true` 表示要退出。
+    pub fn on_menu(&mut self, cmd: usize) -> bool {
+        match cmd {
+            tray::CMD_OPEN => open_echo(),
+            tray::CMD_PAUSE_30 => self.pause(PauseFor::Minutes(30)),
+            tray::CMD_PAUSE_60 => self.pause(PauseFor::Minutes(60)),
+            tray::CMD_PAUSE_TOMORROW => self.pause(PauseFor::UntilTomorrow),
+            tray::CMD_RESUME => self.resume(now_unix()),
+            tray::CMD_QUIT => {
+                self.shutdown(SysEventKind::DaemonStop);
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+
+    // ------------------------------------------------------------ 管道
+
+    /// 处理一条请求；返回响应和「回完是否退出」。
+    pub fn handle_request(&mut self, req: Request) -> (Response, bool) {
+        let now = now_unix();
+        match req {
+            Request::GetLiveDelta => (Response::LiveDelta(self.rec.live_delta(now)), false),
+            Request::ReloadConfig => {
+                self.reload_config();
+                (Response::Ok, false)
+            }
+            Request::Pause { duration } => {
+                self.pause(duration);
+                (Response::Ok, false)
+            }
+            Request::Resume => {
+                if self.paused_until.is_some() {
+                    self.resume(now);
+                }
+                (Response::Ok, false)
+            }
+            Request::Quit => {
+                self.shutdown(SysEventKind::DaemonStop);
+                (Response::Ok, true)
+            }
+            Request::Status => (
+                Response::Status(DaemonStatus {
+                    version: env!("CARGO_PKG_VERSION").into(),
+                    protocol: PROTOCOL_VERSION,
+                    pid: self.own_pid,
+                    started_at: self.started_at,
+                    now,
+                    paused_until: self.paused_until,
+                    last_flush: self.last_flush,
+                }),
+                false,
+            ),
+        }
+    }
+
+    pub fn on_pipe_event(&mut self, i: usize) {
+        let Some(pipe) = self.pipe.as_mut() else {
+            return;
+        };
+        let Some((i, req)) = pipe.poll(i) else {
+            return;
+        };
+        let (resp, quit) = match req {
+            Ok(req) => self.handle_request(req),
+            Err(message) => (Response::Error { message }, false),
+        };
+        if let Some(pipe) = self.pipe.as_mut() {
+            if quit {
+                pipe.reply_blocking(i, resp.to_line());
+                unsafe { PostQuitMessage(0) };
+            } else {
+                pipe.reply(i, resp.to_line());
+            }
+        }
+    }
+}
+
+/// 启动同目录的 Echo.exe（已在运行时它自己会激活已有窗口）。
+pub fn open_echo() {
+    let Some(exe) = sibling_exe("Echo.exe") else {
+        return;
+    };
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    if let Err(e) = std::process::Command::new(&exe).spawn() {
+        echo_core::log_warn!("启动 Echo.exe 失败：{e}");
+    }
+}

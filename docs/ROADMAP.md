@@ -62,11 +62,11 @@
 - [x] 2.4 `config.toml` 的读写（带默认值）。
 
 **echo-daemon**
-- [ ] 2.5 单实例、消息循环、托盘图标和右键菜单（打开 / 暂停 / 退出）。
-- [ ] 2.6 前台应用追踪，以及应用信息提取（exe 路径、FileDescription、32px 图标转 PNG）。
-- [ ] 2.7 Raw Input 计数（按键忽略长按重复；鼠标距离按 DPI 换算成毫米）、空闲检测、锁屏 / 睡眠事件。
-- [ ] 2.8 内存累加，每 60 秒落盘一次；锁屏、睡眠、退出时立即落盘。
-- [ ] 2.9 命名管道服务：`get_live_delta`、`reload_config`、`pause`、`quit`。
+- [x] 2.5 单实例、消息循环、托盘图标和右键菜单（打开 / 暂停 / 退出）。
+- [x] 2.6 前台应用追踪，以及应用信息提取（exe 路径、FileDescription、32px 图标转 PNG）。
+- [x] 2.7 Raw Input 计数（按键忽略长按重复；鼠标距离按 DPI 换算成毫米）、空闲检测、锁屏 / 睡眠事件。
+- [x] 2.8 内存累加，每 60 秒落盘一次；锁屏、睡眠、退出时立即落盘。
+- [x] 2.9 命名管道服务：`get_live_delta`、`reload_config`、`pause`、`quit`。（release `EchoDaemon.exe` 1.75 MB / 1,831,424 字节；手动验证清单见 `docs/TESTING.md` 的 daemon 一节）
 
 **echo-ui**
 - [ ] 2.10 自绘窗口（采用 S1 的结论）、`Theme` 单例（全部 token，包括 6 个强调色预设和深色模式）。
