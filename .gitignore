@@ -1,0 +1,17 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# 打包输出
+/dist/
+
+# 生图日志
+/design/logs/
+
+# 本地配置与系统文件
+.claude/settings.local.json
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+*.log
