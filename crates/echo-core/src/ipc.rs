@@ -18,7 +18,10 @@ use serde::{Deserialize, Serialize};
 use crate::model::{
     AppId, DaySummary, FocusSpan, InputCounts, InputMinute, KeyHourCount, ShortcutCount, TimeRange,
 };
+use crate::reminder::SnoozeKind;
 use crate::stats;
+
+pub mod uri;
 
 /// 协议版本，改了不兼容的字段就 +1。
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -82,6 +85,13 @@ pub enum Request {
     /// 落盘并退出（卸载程序也用它）
     Quit,
     Status,
+    /// 「稍后提醒」：`minutes` 分钟后再提醒一次（Toast 按钮 `echo://snooze/<kind>` 经 Echo.exe 转发）
+    Snooze {
+        kind: SnoozeKind,
+        minutes: u32,
+    },
+    /// UI 执行完 `export::delete_all_data` 后发送：daemon 清空内存里的 app_id 缓存和未落盘数据
+    DataReset,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,6 +283,19 @@ mod tests {
     }
 
     #[test]
+    fn new_request_wire_format() {
+        assert_eq!(
+            Request::Snooze {
+                kind: SnoozeKind::LateNight,
+                minutes: 15
+            }
+            .to_line(),
+            "{\"cmd\":\"Snooze\",\"kind\":\"late_night\",\"minutes\":15}\n"
+        );
+        assert_eq!(Request::DataReset.to_line(), "{\"cmd\":\"DataReset\"}\n");
+    }
+
+    #[test]
     fn requests_roundtrip() {
         for req in [
             Request::GetLiveDelta,
@@ -286,6 +309,11 @@ mod tests {
             Request::Resume,
             Request::Quit,
             Request::Status,
+            Request::Snooze {
+                kind: SnoozeKind::Sedentary,
+                minutes: 10,
+            },
+            Request::DataReset,
         ] {
             assert_eq!(Request::from_line(&req.to_line()).unwrap(), req);
         }

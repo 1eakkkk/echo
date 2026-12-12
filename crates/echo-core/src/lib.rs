@@ -13,6 +13,7 @@ pub mod export;
 pub mod ipc;
 pub mod log;
 pub mod model;
+pub mod notifications;
 pub mod paths;
 pub mod reminder;
 pub mod report;

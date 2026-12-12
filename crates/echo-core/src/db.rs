@@ -82,6 +82,16 @@ CREATE INDEX idx_sys_event_ts ON sys_event(ts);
 CREATE TABLE achievement (id TEXT PRIMARY KEY, progress INTEGER, unlocked_at INTEGER);
 CREATE TABLE ritual_log  (day TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (day, kind));
 "#,
+    // v2：通知历史（提醒 / 仪式 / 成就），通知管理页用，见 crate::notifications
+    r#"
+CREATE TABLE notification_log (
+  ts    INTEGER NOT NULL,
+  kind  TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body  TEXT NOT NULL
+);
+CREATE INDEX idx_notification_ts ON notification_log(ts);
+"#,
 ];
 
 #[derive(Debug)]

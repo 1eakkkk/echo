@@ -109,6 +109,12 @@ Name: "{autodesktop}\{#AppName}";  Filename: "{app}\{#AppExe}"; WorkingDir: "{ap
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#DaemonExe}"""; Flags: uninsdeletevalue; Tasks: autostart
 ; 本次没勾选开机自启 → 删掉旧值
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "{#AppName}"; Flags: deletevalue; Tasks: not autostart
+; echo:// URL 协议：Toast 按钮用协议激活（echo://open/home、echo://snooze/sedentary?minutes=10），
+; Windows 启动 "Echo.exe" "echo://..."。卸载时整个键删除。
+Root: HKCU; Subkey: "Software\Classes\echo"; ValueType: string; ValueName: ""; ValueData: "URL:Echo"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\echo"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\echo\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
+Root: HKCU; Subkey: "Software\Classes\echo\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
 
 [Run]
 ; 安装完成后启动 daemon（静默安装 / 升级也启动）

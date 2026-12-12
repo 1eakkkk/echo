@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use echo_core::config::Config;
 use echo_core::daytime;
 use echo_core::model::{AppId, SysEventKind, TimeRange};
+use echo_core::reminder::ritual::SessionEvent;
 use echo_core::{Db, stats};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Power::RegisterSuspendResumeNotification;
@@ -21,11 +22,12 @@ use crate::foreground::Hook;
 use crate::input::InputTracker;
 use crate::pipe::PipeServer;
 use crate::recorder::Recorder;
-use crate::scheduler::{Scheduler, Tick};
+use crate::scheduler::Scheduler;
+use crate::toast::Toaster;
 use crate::tray::{Tray, format_duration};
 use crate::tz::Win32Tz;
 use crate::win::now_unix;
-use crate::{idle, input};
+use crate::{appinfo, idle, input};
 
 pub const TIMER_TICK: usize = 1;
 pub const TIMER_UWP: usize = 2;
@@ -52,6 +54,7 @@ pub struct Daemon {
     pub pipe: Option<PipeServer>,
     pub hook: Option<Hook>,
     pub scheduler: Scheduler,
+    pub toaster: Toaster,
     pub started_at: i64,
     pub last_flush: Option<i64>,
     last_flush_try: i64,
@@ -80,6 +83,7 @@ impl Daemon {
             pipe: None,
             hook: None,
             scheduler: Scheduler::default(),
+            toaster: Toaster::default(),
             started_at: now,
             last_flush: None,
             last_flush_try: now,
@@ -139,12 +143,20 @@ impl Daemon {
             self.rec.set_paused(true, now);
         }
 
+        // Toast / 提醒状态要在第一次落盘（会评估成就）之前就绪；WinRT 出错只记日志
+        self.toaster = Toaster::init();
+        self.scheduler = Scheduler::load(&self.db);
+
         let fg = unsafe { GetForegroundWindow() };
         if !fg.is_null() {
             self.on_foreground(fg);
         }
         self.flush(now, now);
         self.refresh_tray(now);
+
+        // 安装后第一次运行弹欢迎卡片；否则按「开机」判定今天的早安
+        self.check_welcome(now);
+        self.on_ritual_event(SessionEvent::Boot);
         echo_core::log_info!(
             "daemon 已启动，管道 {}",
             if self.pipe.is_some() {
@@ -176,12 +188,20 @@ impl Daemon {
         self.rec.prepare_flush(cut, now);
         if self.rec.pending().is_empty() {
             self.last_flush = Some(now);
+            self.after_flush(now);
             return;
         }
-        match self.db.write_batch(self.rec.pending()) {
+        // 删除全部数据后没收到 DataReset 时，内存里的 app_id 可能已经失效或指向别的应用
+        self.heal_app_ids(now);
+        let mut result = self.db.write_batch(self.rec.pending());
+        if result.is_err() && self.heal_app_ids(now) {
+            result = self.db.write_batch(self.rec.pending());
+        }
+        match result {
             Ok(()) => {
                 self.rec.clear_pending();
                 self.last_flush = Some(now);
+                self.after_flush(now);
             }
             Err(e) => {
                 echo_core::log_error!("落盘失败，下次重试：{e}");
@@ -191,6 +211,55 @@ impl Daemon {
                 }
             }
         }
+    }
+
+    /// 落盘成功后（退出途中不做）：增量评估成就。
+    fn after_flush(&mut self, now: i64) {
+        if !self.quitting {
+            self.evaluate_achievements(now);
+        }
+    }
+
+    /// 检查内存里引用的 app_id 是否还和库里一致（几次主键查询）。不一致说明数据被删过：
+    /// 按缓存的路径重新登记、改写内存数据，并清空整个缓存（之后按需重新查库）。返回是否有改动。
+    pub fn heal_app_ids(&mut self, now: i64) -> bool {
+        let mut stale: Vec<(AppId, Option<String>)> = Vec::new();
+        for id in self.rec.app_ids() {
+            let path = self
+                .apps
+                .iter()
+                .find(|(_, v)| **v == id)
+                .map(|(k, _)| k.clone());
+            let ok = match self.db.app(id) {
+                Ok(Some(info)) => path
+                    .as_ref()
+                    .is_none_or(|p| info.exe_path.eq_ignore_ascii_case(p)),
+                Ok(None) => false,
+                Err(_) => true, // 查不了就不动
+            };
+            if !ok {
+                stale.push((id, path));
+            }
+        }
+        if stale.is_empty() {
+            return false;
+        }
+        echo_core::log_warn!("{} 个 app_id 已失效，重新登记", stale.len());
+        self.apps.clear();
+        // 先换成临时负数 id，避免新分配的 id 和另一个失效 id 撞车
+        for (i, (id, _)) in stale.iter().enumerate() {
+            self.rec.remap_app(*id, Some(-1 - i as AppId));
+        }
+        for (i, (_, path)) in stale.iter().enumerate() {
+            let new = path
+                .as_ref()
+                .and_then(|p| self.db.ensure_app(&appinfo::describe(p), now).ok());
+            if let (Some(p), Some(n)) = (path, new) {
+                self.apps.insert(p.clone(), n);
+            }
+            self.rec.remap_app(-1 - i as AppId, new);
+        }
+        true
     }
 
     /// 今天（逻辑日）的屏幕时长：已落盘 + 内存中。
@@ -254,12 +323,7 @@ impl Daemon {
         if now / 60 != self.last_minute {
             self.last_minute = now / 60;
             self.tray.set_night(self.is_night(now));
-            let tick = Tick {
-                now,
-                active: self.rec.is_recording() && !self.rec.is_away(),
-                config: &self.config,
-            };
-            self.scheduler.on_minute(&tick);
+            self.run_reminders(now);
         }
     }
 

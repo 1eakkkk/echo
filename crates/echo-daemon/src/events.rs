@@ -4,6 +4,7 @@ use echo_core::config::Config;
 use echo_core::daytime::{self, TimeZone};
 use echo_core::ipc::{DaemonStatus, PROTOCOL_VERSION, PauseFor, Request, Response};
 use echo_core::model::SysEventKind;
+use echo_core::reminder::ritual::SessionEvent;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, KillTimer, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
@@ -100,12 +101,16 @@ impl Daemon {
                 self.rec.set_locked(true, cut);
                 self.input.reset();
                 self.flush(now, now);
+                self.run_reminders(now);
+                self.on_ritual_event(SessionEvent::Lock);
             }
             WTS_SESSION_UNLOCK => {
                 self.rec.push_event(SysEventKind::Unlock, now);
                 self.input.reset();
                 self.rec.set_locked(false, now);
                 self.last_fg = std::ptr::null_mut(); // 下次 tick 重新确认前台
+                self.on_ritual_event(SessionEvent::Unlock);
+                self.run_reminders(now);
             }
             _ => {}
         }
@@ -126,6 +131,10 @@ impl Daemon {
                 self.input.reset();
                 self.rec.set_sleeping(false, now);
                 self.last_fg = std::ptr::null_mut();
+                // 唤醒后多半停在锁屏界面：那就等解锁时再判定早安，免得卡片藏在锁屏后面
+                if !self.rec.is_locked() {
+                    self.on_ritual_event(SessionEvent::Wake);
+                }
             }
             _ => {}
         }
@@ -163,12 +172,31 @@ impl Daemon {
     pub fn reload_config(&mut self) {
         self.config = Config::load_or_default(&self.config_path);
         self.rec.set_day_start(self.config.day_start());
+        self.scheduler.on_config(&self.config);
         self.last_fg = std::ptr::null_mut(); // 排除列表可能变了，重新判断当前前台
         let fg = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
         if !fg.is_null() {
             self.on_foreground(fg);
         }
         echo_core::log_info!("已重新读取配置");
+    }
+
+    /// UI 删除全部数据之后：清空 app_id 缓存、未落盘数据和提醒状态，重新解析前台。
+    pub fn data_reset(&mut self) {
+        let now = now_unix();
+        self.apps.clear();
+        self.rec.reset_data(now);
+        self.input.reset();
+        // 提醒状态也随数据一起清零（暂停期间可能又写回了旧状态，所以不从库里读）
+        self.scheduler = crate::scheduler::Scheduler::default();
+        let _ = self.scheduler.state.save(self.db.conn());
+        self.last_fg = std::ptr::null_mut();
+        let fg = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        if !fg.is_null() {
+            self.on_foreground(fg);
+        }
+        self.refresh_tray(now);
+        echo_core::log_info!("数据已重置，清空内存缓存");
     }
 
     pub fn on_time_change(&mut self) {
@@ -236,6 +264,14 @@ impl Daemon {
             Request::Quit => {
                 self.shutdown(SysEventKind::DaemonStop);
                 (Response::Ok, true)
+            }
+            Request::Snooze { kind, minutes } => {
+                self.snooze(kind, minutes);
+                (Response::Ok, false)
+            }
+            Request::DataReset => {
+                self.data_reset();
+                (Response::Ok, false)
             }
             Request::Status => (
                 Response::Status(DaemonStatus {

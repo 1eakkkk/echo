@@ -45,7 +45,7 @@
 
 **性能（记录进 docs/perf.md）**
 - [ ] 连续运行 1 小时：工作集 < 8 MB，平均 CPU < 0.1%（高回报率鼠标快速移动时也要看一下峰值）。
-- [ ] release exe < 3 MB（当前 1,831,424 字节）。
+- [ ] release exe < 3 MB（当前 2,109,440 字节，含 Toast 与嵌入插画）。
 
 ## 界面框架（Echo.exe，ROADMAP 2.10–2.12）
 
@@ -189,3 +189,40 @@
 - [ ] 每次进入页面都会刷新（含 daemon 未落盘的最新计数）；关闭「动画效果」后柱子和横条直接显示最终值。
 - [ ] 新的空数据目录、或所选期间没有任何键鼠记录：显示波波空状态，分段控件仍可切换。
 - [ ] 切换强调色 / 深色模式：热力图、横条、柱子跟着变；页面上没有硬编码颜色。
+
+## 提醒与仪式（daemon，ROADMAP 阶段 4 / S4 / 阶段 6 评估）
+
+准备：用安装包安装（Toast 和 `echo://` 协议都依赖安装包写入的快捷方式和注册表，见 docs/spikes.md S4）。调试时把 `config.toml` 里的时长改小，改完通过设置页或管道发 `ReloadConfig`。日志看 `daemon.log`，通知历史看 `notification_log` 表。
+
+**提醒调度**
+- [ ] 久坐：`[reminders.sedentary] minutes = 2`：连续使用 2 分钟后弹 Toast；中途离开 ≥ `break_minutes` 再回来重新计时；离开不足则继续累计。
+- [ ] 护眼：`[reminders.eye] enabled = true, interval_minutes = 1`：每分钟一条，标签相同，通知中心只留最新一条。
+- [ ] 深夜：把 `after` 设成当前时间前几分钟：弹一次「夜深了」，同一晚不再弹；点「稍后提醒」后 10 分钟再弹一次；过了一天起点后不再补弹。
+- [ ] 应用额度：给 `notepad.exe` 设 `minutes_per_day = 2`：用到约 1 分 36 秒弹 80% 提醒，到 2 分钟弹 100% 提醒，各一次；daemon 重启后不重复（状态在 `meta.reminder.state`）。没有配置额度时日志里没有任何额度查询。
+- [ ] 免打扰：全屏视频 / PPT 放映 / 全屏游戏时不弹，日志「免打扰中，推迟提醒」；退出后在 `max_defer_minutes` 内补弹，超时作废。配置的安静时段内同样推迟。
+- [ ] 暂停记录期间到点：不弹任何提醒；恢复后不会一下子补弹暂停期间的提醒。
+- [ ] 锁屏期间不弹；睡眠 / 锁屏超过 `break_minutes` 后久坐重新计时。
+- [ ] daemon 重启（`--quit` 后再启动）：久坐计时、已弹过的深夜 / 额度状态延续。
+- [ ] 关闭某类提醒后 `ReloadConfig`：推迟队列里的这类提醒不再弹出。
+
+**稍后提醒（管道）**
+- [ ] Toast「稍后提醒」→ Echo.exe 收到 `echo://snooze/<kind>?minutes=10` → 管道 `{"cmd":"Snooze","kind":"sedentary","minutes":10}` → 回 `Ok`；10 分钟后（在场时）再弹，期间不按原节奏重复。
+
+**仪式卡片**
+- [ ] 过了一天起点后第一次解锁 / 开机：启动 `Echo.exe --card morning --day <日期>`；同一天再解锁不再触发（`ritual_log` 有 `morning`）。唤醒时如果停在锁屏界面，要等解锁才触发。
+- [ ] 周一早安：参数带 `--weekly <上周一>`；前一天没有收工且有使用：带 `--recap <昨天>`。
+- [ ] 到 `wrap_up_after` 之后第一次锁屏：`Echo.exe --card wrapup --day <日期>`，同一天只一次。
+- [ ] 把 Echo.exe 改名后触发：退回发一条简单 Toast（早安 / 今日回响文案），日志「找不到 Echo.exe」。
+- [ ] 全新安装后第一次运行：`--card welcome`，当天不再弹早安；`meta.welcome_at` 已写入，删除全部数据后也不会再弹欢迎卡片。从旧版本升级（建库超过 2 天）不弹欢迎卡片。
+- [ ] 暂停记录期间解锁 / 锁屏：不触发仪式。
+
+**成就**
+- [ ] 每次落盘后评估：新解锁的弹「解锁成就：xxx」Toast（撒花波波），`meta.achievements.celebrate` 追加 id；`百日之约 / 老朋友 / 千锤百炼 / 跑完马拉松` 在开启里程碑时改为 `Echo.exe --card milestone --achievement <id>`。
+- [ ] 同一成就不会重复通知；退出途中的落盘不评估。
+
+**通知历史**
+- [ ] 每条提醒 / 仪式 / 成就通知都在 `notification_log` 留一条（ts、kind、title、body），只保留最近 500 条；`echo_core::notifications::recent_notifications` 新的在前。
+
+**删除全部数据（DataReset）**
+- [ ] 设置页删除全部数据后发 `{"cmd":"DataReset"}`：日志「数据已重置」；继续使用，`app` 表重新登记当前应用，`focus_span` 的 app_id 都有效。
+- [ ] 不发 DataReset（模拟旧 UI）：下一次落盘日志「N 个 app_id 已失效，重新登记」，写入成功、没有外键错误，数据没有记到别的应用名下。

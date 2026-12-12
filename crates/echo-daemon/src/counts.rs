@@ -174,6 +174,28 @@ impl Counts {
         self.day = (0, 0);
     }
 
+    /// 丢掉所有还没推进待落盘的计数（删除全部数据后用）。时间边界保留。
+    pub fn reset(&mut self) {
+        self.bucket = None;
+        self.mm_carry = 0.0;
+        self.keys = [0; 256];
+        self.shortcuts = [0; SHORTCUT_COUNT];
+    }
+
+    /// 当前分钟桶属于哪个应用。
+    pub fn app_id(&self) -> Option<AppId> {
+        self.bucket.as_ref().map(|b| b.app_id)
+    }
+
+    /// 分钟桶的 app_id 失效时换成新的（`None` 丢掉这个桶）。
+    pub fn remap_app(&mut self, old: AppId, new: Option<AppId>) {
+        match (self.bucket.as_mut(), new) {
+            (Some(b), Some(n)) if b.app_id == old => b.app_id = n,
+            (Some(b), None) if b.app_id == old => self.bucket = None,
+            _ => {}
+        }
+    }
+
     /// 把还在桶里的计数追加进实时增量（不改变状态）。
     pub fn append_live(&self, d: &mut LiveDelta) {
         if let Some(b) = &self.bucket {

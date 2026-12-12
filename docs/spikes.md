@@ -1,6 +1,6 @@
 # 技术验证结论（Spikes）
 
-每节写：做了什么、结论、关键代码位置、还需要人工验证的点。S3 / S4 由 daemon 负责人补充。
+每节写：做了什么、结论、关键代码位置、还需要人工验证的点。S3 由 daemon 负责人补充。
 
 > 状态说明：S1 / S2 / S5 的方案已经落进 `crates/echo-ui`，能编译、单元测试通过；**视觉和窗口行为还没有人工验证**（按约定不由开发代理运行 Echo.exe）。验证清单见各节末尾，以及 `docs/TESTING.md`「界面框架」一节。
 
@@ -67,6 +67,38 @@
 结论：默认 `renderer-femtovg` + `renderer-software`。winit 后端按 FemtoVG → 软件渲染的顺序尝试，创建 GL 失败时自动回退（`try_create_window_with_fallback_renderer`）。也可用环境变量 `SLINT_BACKEND=winit-software` 强制。Skia 只保留为可选 feature（`--no-default-features --features renderer-skia,renderer-software`），**没有构建过**。
 
 Release `Echo.exe` 体积：约 10.7 MB（FemtoVG + 软件渲染，插画和图标全部嵌入；opt-level "s"）。
+
+## S4 Toast 通知（daemon）
+
+### 做法
+
+- **发送**：`windows` crate 的 WinRT（features 只开 `UI_Notifications`、`Data_Xml_Dom`、`Foundation`，daemon 另加 `Win32_System_WinRT` 用于 `RoInitialize`）。`ToastNotificationManager::CreateToastNotifierWithId("Echo.App")` → `XmlDocument::LoadXml` → `ToastNotification::CreateToastNotification` → `Show`。代码在 `crates/echo-daemon/src/toast.rs`。
+- **AUMID**：安装包给开始菜单快捷方式写 `AppUserModelID: Echo.App`；daemon 启动时也调用 `SetCurrentProcessExplicitAppUserModelID`。
+- **WinRT 初始化**：主线程 `RoInitialize(RO_INIT_MULTITHREADED)`。选 MTA 是为了让 `Show` 这类跨进程调用在主线程上同步阻塞、**不在 COM 模态循环里重入我们的窗口过程**（STA 会在调用期间分发 WM_INPUT 等消息）。初始化、创建 notifier、发送的所有错误都只记日志（`daemon.log`），不影响采集。
+- **插画**：Toast 的 `appLogoOverride` 只接受磁盘路径。`include_bytes!` 嵌入 4 张 @1x 插画（bobo-tea / bobo-blanket / bobo-celebrate / bobo-wave，共约 110 KB），启动时释放到 `%LOCALAPPDATA%\Echo\cache\`（已存在且大小一致就跳过）。文案里的其他插画名按 `toast::art_for` 映射到这 4 张。
+- **按钮 = 协议激活**：Toast 根节点 `launch="echo://open/home" activationType="protocol"`，按钮 `activationType="protocol" arguments="echo://..."`，「好的 / 知道了」用 `activationType="system" arguments="dismiss"`。安装包在 `HKCU\Software\Classes\echo` 注册 URL 协议 → `"{app}\Echo.exe" "%1"`（卸载时删除）。这样不需要 COM 激活器（`INotificationActivationCallback` + CLSID 注册），daemon 也不用常驻回调。
+- **URI 约定**（`echo_core::ipc::uri::EchoUri` 负责解析 / 生成）：`echo://open/<page>`（home / screen / achievements / report/weekly …）、`echo://snooze/<sedentary|eye|late_night>?minutes=10`。Echo.exe 收到 snooze 后用管道发 `Request::Snooze { kind, minutes }` 给 daemon，然后退出。
+- 同类 Toast 用同一个 `Tag`（`sedentary` / `eye` / 成就 id …），`Group = "echo"`，通知中心里新的替换旧的。
+- **体积**：release `EchoDaemon.exe` 2,109,440 字节（2.01 MB，之前 1.75 MB；增加的约 280 KB 中 110 KB 是嵌入的插画，其余是 WinRT 绑定和提醒 / 仪式逻辑），低于 3 MB 目标。
+
+### 为什么必须安装后才能看到 Toast
+
+未打包（非 MSIX）的桌面程序发 Toast 时，Windows 用 AUMID 去开始菜单里找**带同一 AUMID 的快捷方式**，以此确定通知的应用名、图标和设置项。找不到时 `CreateToastNotifierWithId` / `Show` 往往**不报错，但什么也不显示**（有的系统版本返回 `0x80070490`）。所以直接 `cargo run` 的 daemon 看不到 Toast；协议激活也依赖安装包写入的 `echo` 协议键。验证必须用安装包装好之后进行。
+
+### 免打扰
+
+`SHQueryUserNotificationState`：`QUNS_BUSY` / `QUNS_RUNNING_D3D_FULL_SCREEN` / `QUNS_APP` 视为全屏，`QUNS_PRESENTATION_MODE` 视为演示，`QUNS_QUIET_TIME` 视为专注；交给 `ReminderState` 推迟。系统「专注助手 / 勿扰」没有可靠的公开 API（只有未公开的 WNF 状态），**不读取**；Windows 在专注 / 勿扰时本来就不会弹 Toast 横幅（直接进通知中心），代价是这条提醒不会在专注结束后补弹。
+
+### 人工验证清单（需安装后）
+
+- [ ] 安装后首次启动：日志无「创建 ToastNotifier 失败」；`%LOCALAPPDATA%\Echo\cache\` 有 4 张 PNG；弹出欢迎卡片（`Echo.exe --card welcome`），同时收到「解锁成就：初次回响」Toast（左侧是撒花波波）。
+- [ ] 把 `[reminders.sedentary] minutes` 改成 1，`ReloadConfig`：约 1 分钟后弹「歇一会儿吧」Toast，左侧是捧茶波波，有「稍后提醒」「好的」两个按钮。
+- [ ] 点「稍后提醒」：启动 Echo.exe（参数 `echo://snooze/sedentary?minutes=10`），daemon 日志「10 分钟后再提醒：sedentary」，10 分钟后（在场时）再弹一次。点「好的」：Toast 收起，不启动任何程序。
+- [ ] 点 Toast 本身：启动 Echo.exe，参数 `echo://open/home`。
+- [ ] 通知中心里同类提醒只保留最新一条；Toast 应用名显示「Echo」、图标为 app 图标。
+- [ ] 全屏播放视频 / PPT 放映时到点：不弹，日志「免打扰中，推迟提醒」；退出全屏后（`max_defer_minutes` 内）补弹。
+- [ ] 开启系统「勿扰」：到点不弹横幅，提醒出现在通知中心。
+- [ ] 卸载后 `HKCU\Software\Classes\echo` 被删除。
 
 ## S5 离屏出图（报告分享图）
 

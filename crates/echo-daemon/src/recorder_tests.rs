@@ -181,3 +181,46 @@ fn sys_events_are_pending() {
     r.clear_pending();
     assert!(r.pending().is_empty());
 }
+
+#[test]
+fn reset_data_drops_everything_and_forgets_app() {
+    let mut r = rec();
+    let t0 = 1_765_500_000;
+    r.set_foreground(Some(7), t0);
+    r.add_key(0x41, Some(0), t0 + 1, &TZ);
+    r.set_foreground(Some(8), t0 + 30);
+    r.push_event(SysEventKind::Lock, t0 + 31);
+    r.reset_data(t0 + 40);
+    assert!(r.pending().is_empty());
+    assert_eq!(r.current_app(), None);
+    assert!(r.app_ids().is_empty());
+    let d = r.live_delta(t0 + 50);
+    assert!(d.focus.is_empty() && d.input.is_empty() && d.key_hours.is_empty());
+    // 活跃区间从重置时刻重新开始
+    r.set_foreground(Some(1), t0 + 45);
+    r.prepare_flush(t0 + 60, t0 + 60);
+    assert_eq!(r.pending().focus, vec![focus(1, t0 + 45, t0 + 60)]);
+    assert_eq!(
+        r.pending().presence,
+        vec![presence(PresenceState::Active, t0 + 40, t0 + 60)]
+    );
+}
+
+#[test]
+fn remap_app_rewrites_or_drops_ids() {
+    let mut r = rec();
+    let t0 = 1_765_500_000;
+    r.set_foreground(Some(3), t0);
+    r.add_click(Button::Left, t0 + 1);
+    r.set_foreground(Some(4), t0 + 10);
+    r.add_click(Button::Left, t0 + 11);
+    assert_eq!(r.app_ids(), vec![3, 4]);
+    r.remap_app(4, Some(9));
+    r.remap_app(3, None);
+    assert_eq!(r.app_ids(), vec![9]);
+    assert_eq!(r.current_app(), Some(9));
+    r.prepare_flush(t0 + 20, t0 + 20);
+    assert_eq!(r.pending().focus, vec![focus(9, t0 + 10, t0 + 20)]);
+    assert!(r.pending().input.iter().all(|m| m.app_id == 9));
+    assert_eq!(r.pending().input.len(), 1);
+}

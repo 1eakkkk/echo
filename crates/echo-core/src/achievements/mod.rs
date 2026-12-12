@@ -4,8 +4,12 @@
 //! - 评估用到的游标存在 `meta["achievements.state"]`（JSON），删除全部数据时一起清掉；
 //! - 徽章墙用 [`list_with_progress`]；隐藏成就未解锁时名字和描述显示为「???」。
 
+mod celebrate;
 mod eval;
 
+pub use celebrate::{
+    META_CELEBRATE, clear_pending_celebrations, pending_celebrations, push_pending_celebrations,
+};
 pub use eval::{META_STATE, evaluate};
 
 use rusqlite::{Connection, OptionalExtension};

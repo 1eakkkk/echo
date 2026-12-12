@@ -24,10 +24,12 @@ pub const DATA_TABLES: &[&str] = &[
     "sys_event",
     "achievement",
     "ritual_log",
+    "notification_log",
 ];
 
 /// 删除全部数据时保留的 meta 键。
-pub const KEPT_META_KEYS: &[&str] = &["schema_version", "installed_at"];
+/// `welcome_at`：欢迎卡片只在安装后第一次运行时出现，删除数据后不再重复。
+pub const KEPT_META_KEYS: &[&str] = &["schema_version", "installed_at", "welcome_at"];
 
 #[derive(Debug)]
 pub enum ExportError {
@@ -182,7 +184,7 @@ pub fn export_json(
     Ok(path)
 }
 
-/// 清空所有数据表；保留 schema、`schema_version` 和 `installed_at`（成就游标等其余 meta 一并清掉）。
+/// 清空所有数据表；保留 schema 和 [`KEPT_META_KEYS`]（成就游标等其余 meta 一并清掉）。
 /// 一个事务完成。调用后 daemon 需要清空内存中的 app_id 缓存。
 pub fn delete_all_data(db: &Db) -> Result<(), DbError> {
     let tx = db.conn().unchecked_transaction()?;

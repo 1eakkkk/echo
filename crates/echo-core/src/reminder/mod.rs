@@ -6,8 +6,14 @@
 //!
 //! 仪式（早安 / 收工）的判定在 [`ritual`]，文案在 [`copy`]。
 
+pub mod card;
 pub mod copy;
 pub mod ritual;
+mod snooze;
+mod usage;
+
+pub use snooze::{DEFAULT_SNOOZE_MINUTES, MAX_SNOOZE_MINUTES, SnoozeKind, Snoozed};
+pub use usage::app_usage_by_exe;
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -125,6 +131,8 @@ pub struct ReminderState {
     pub pending: Vec<Pending>,
     /// 最近弹出的提醒（新的在后），通知管理页的「历史记录」
     pub history: Vec<HistoryEntry>,
+    /// 「稍后提醒」：到点且用户在场时再弹一次（见 [`ReminderState::snooze`]）
+    pub snoozed: Vec<Snoozed>,
 }
 
 /// `[after, day_start)`（本地时间，可跨午夜）内算「深夜」。
@@ -163,6 +171,7 @@ impl ReminderState {
         self.active_since = Some(at);
         self.sedentary_anchor = Some(at);
         self.eye_anchor = Some(at);
+        self.snoozed.retain(|s| s.kind == SnoozeKind::LateNight);
         self.pending.retain(|p| {
             !matches!(
                 p.kind,
@@ -229,6 +238,7 @@ impl ReminderState {
                     });
                 }
             }
+            due.extend(self.take_due_snoozes(now, cfg, tz));
         } else {
             let since = t.away_since.unwrap_or(now).min(now);
             let a = self.away_since.get_or_insert(since);

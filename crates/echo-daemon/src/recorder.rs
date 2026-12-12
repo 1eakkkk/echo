@@ -65,6 +65,10 @@ impl Recorder {
         self.sleeping
     }
 
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
     pub fn current_app(&self) -> Option<AppId> {
         self.focus.map(|f| f.0)
     }
@@ -237,6 +241,70 @@ impl Recorder {
 
     pub fn invalidate_time(&mut self) {
         self.counts.invalidate_time(&mut self.pending);
+    }
+
+    // ------------------------------------------------------------ 数据重置 / app_id 自愈
+
+    /// 删除全部数据之后：丢掉所有未落盘数据和计数，忘掉前台应用（它的 app_id 已经失效）；
+    /// 打开着的活跃 / 离开区间从 `now` 重新开始。之后由调用方重新解析前台。
+    pub fn reset_data(&mut self, now: i64) {
+        self.pending.clear();
+        self.counts.reset();
+        self.focus = None;
+        self.fg_app = None;
+        if self.presence_start.is_some() {
+            self.presence_start = Some(now);
+        }
+        if self.away_since.is_some() {
+            self.away_since = Some(now);
+        }
+    }
+
+    /// 内存里引用到的全部 app_id（待落盘、计数桶、进行中的区间、当前前台），去重。
+    pub fn app_ids(&self) -> Vec<AppId> {
+        let p = &self.pending;
+        let mut v: Vec<AppId> = p
+            .focus
+            .iter()
+            .map(|f| f.app_id)
+            .chain(p.input.iter().map(|m| m.app_id))
+            .chain(self.counts.app_id())
+            .chain(self.focus.map(|f| f.0))
+            .chain(self.fg_app)
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// 把 `old` 换成 `new`（`None` 表示丢掉这个应用的数据）。
+    pub fn remap_app(&mut self, old: AppId, new: Option<AppId>) {
+        let p = &mut self.pending;
+        match new {
+            Some(n) => {
+                p.focus
+                    .iter_mut()
+                    .filter(|f| f.app_id == old)
+                    .for_each(|f| f.app_id = n);
+                p.input
+                    .iter_mut()
+                    .filter(|m| m.app_id == old)
+                    .for_each(|m| m.app_id = n);
+            }
+            None => {
+                p.focus.retain(|f| f.app_id != old);
+                p.input.retain(|m| m.app_id != old);
+            }
+        }
+        self.counts.remap_app(old, new);
+        if let Some((a, s)) = self.focus
+            && a == old
+        {
+            self.focus = new.map(|n| (n, s));
+        }
+        if self.fg_app == Some(old) {
+            self.fg_app = new;
+        }
     }
 
     /// 内存里还没落盘的数据（含进行中的前台区间，结束时间填 `now`）。
