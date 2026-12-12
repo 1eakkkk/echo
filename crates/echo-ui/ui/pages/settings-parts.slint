@@ -11,6 +11,14 @@ export struct AppChoice {
     label: string,
     /// 名字首字（显示在色块里）
     initial: string,
+    search-key: string,
+}
+
+export global AppPickerData {
+    in property <[AppChoice]> all;
+    in property <string> empty-text;
+    callback load(for-limits: bool);
+    pure callback filter([AppChoice], string) -> [AppChoice];
 }
 
 /// 常驻分类栏。Tab 聚焦后可以通过上下键切换。
@@ -282,13 +290,9 @@ export component AppBadge {
     }
 }
 
-/// 「添加排除应用」弹出列表：顶部搜索框 + 可滚动的应用列表。
-/// 打开时调用 `opened()`（Rust 侧刷新候选），输入时调用 `search(text)`。
+/// 排除应用和添加额度共用。先显示搜索框，等待期间输入的搜索词也会用于新结果。
 export component AppPicker {
-    in property <[AppChoice]> items;
-    in property <string> empty-text: "没有找到应用";
-    callback opened();
-    callback search(text: string);
+    in property <bool> for-limits;
     callback picked(exe: string);
 
     property <length> menu-width: 320px;
@@ -299,7 +303,7 @@ export component AppPicker {
     height: Theme.control-height;
 
     public function open() {
-        root.opened();
+        AppPickerData.load(root.for-limits);
         popup.show();
     }
 
@@ -364,7 +368,7 @@ export component AppPicker {
                                 selection-background-color: Theme.accent-soft;
                                 selection-foreground-color: Theme.text;
                                 accessible-label: "搜索应用";
-                                edited => { root.search(self.text); }
+                                edited => { list.content-y = 0; }
                                 init => { self.focus(); }
                             }
                             if search.text == "": Label {
@@ -378,55 +382,64 @@ export component AppPicker {
 
                 Divider { }
 
-                Flickable {
+                // 固定行高，只实例化可见行和边缘行。结果变短时列表从顶部开始。
+                list := Flickable {
+                    property <[AppChoice]> items: AppPickerData.filter(AppPickerData.all, search.text);
+                    property <length> row-height: 40px;
+                    property <int> first: max(0, floor(-self.content-y / self.row-height));
                     height: root.list-height;
-                    VerticalLayout {
-                        alignment: start;
-                        for app in root.items: Rectangle {
-                            height: 40px;
-                            border-radius: Theme.radius-sm;
-                            background: row-ta.has-hover ? Theme.surface-hover : Theme.transparent;
-                            accessible-role: list-item;
-                            accessible-label: app.label;
+                    content-width: self.width;
+                    content-height: max(self.height, self.items.length * self.row-height);
+                    for i in min(list.items.length, ceil(list.height / list.row-height) + 1): row := Rectangle {
+                        property <int> index: list.first + i;
+                        property <AppChoice> app: list.items[min(self.index, list.items.length - 1)];
+                        visible: self.index < list.items.length;
+                        y: self.index * list.row-height;
+                        width: list.width;
+                        height: list.row-height;
+                        border-radius: Theme.radius-sm;
+                        background: row-ta.has-hover ? Theme.surface-hover : Theme.transparent;
+                        accessible-role: list-item;
+                        accessible-label: row.app.label;
 
-                            HorizontalLayout {
-                                padding-left: Theme.space-8;
-                                padding-right: Theme.space-8;
-                                spacing: Theme.space-12;
-                                AppBadge {
-                                    y: (parent.height - self.height) / 2;
-                                    app-id: app.id;
-                                    label: app.initial;
-                                }
-                                Label {
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
-                                    text: app.label;
-                                }
-                                Label {
-                                    horizontal-stretch: 0;
-                                    max-width: 120px;
-                                    overflow: elide;
-                                    text: app.exe;
-                                    style: Theme.caption;
-                                    color: Theme.text-3;
-                                }
+                        HorizontalLayout {
+                            padding-left: Theme.space-8;
+                            padding-right: Theme.space-8;
+                            spacing: Theme.space-12;
+                            AppBadge {
+                                y: (parent.height - self.height) / 2;
+                                app-id: row.app.id;
+                                label: row.app.initial;
                             }
-                            row-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => {
-                                    root.picked(app.exe);
-                                    popup.close();
-                                }
+                            Label {
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                                text: row.app.label;
+                            }
+                            Label {
+                                horizontal-stretch: 0;
+                                max-width: 120px;
+                                overflow: elide;
+                                text: row.app.exe;
+                                style: Theme.caption;
+                                color: Theme.text-3;
                             }
                         }
-                        if root.items.length == 0: Label {
-                            height: 64px;
-                            horizontal-alignment: center;
-                            text: root.empty-text;
-                            style: Theme.caption;
-                            color: Theme.text-3;
+                        row-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.picked(row.app.exe);
+                                popup.close();
+                            }
                         }
+                    }
+                    if list.items.length == 0: Label {
+                        width: list.width;
+                        height: 64px;
+                        horizontal-alignment: center;
+                        text: AppPickerData.empty-text;
+                        style: Theme.caption;
+                        color: Theme.text-3;
                     }
                 }
             }

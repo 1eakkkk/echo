@@ -23,8 +23,6 @@ struct State {
     wrapup: RefCell<Vec<ClockTime>>,
     defer: RefCell<Vec<u32>>,
     quiet: RefCell<Vec<ClockTime>>,
-    /// 「添加额度」的候选：(app id, exe, 显示名)，最近使用的在前
-    candidates: RefCell<Vec<(i64, String, String)>>,
 }
 
 pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
@@ -108,19 +106,6 @@ fn setup_limits(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
     let data = ui.global::<NotificationsData>();
 
     let (weak, c, s) = (ui.as_weak(), ctx.clone(), state.clone());
-    data.on_load_candidates(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        *s.candidates.borrow_mut() = c.with_db(load_candidates).unwrap_or_default();
-        show_candidates(&ui, &c, &s, "");
-    });
-    let (weak, c, s) = (ui.as_weak(), ctx.clone(), state.clone());
-    data.on_search_candidates(move |text| {
-        if let Some(ui) = weak.upgrade() {
-            show_candidates(&ui, &c, &s, &text);
-        }
-    });
-
-    let (weak, c, s) = (ui.as_weak(), ctx.clone(), state.clone());
     data.on_add_limit(move |exe| {
         let Some(ui) = weak.upgrade() else { return };
         let exe = exe.trim().to_string();
@@ -170,7 +155,7 @@ fn setup_limits(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
     });
 }
 
-fn has_limit(cfg: &Config, exe: &str) -> bool {
+pub(super) fn has_limit(cfg: &Config, exe: &str) -> bool {
     cfg.reminders
         .app_limits
         .iter()
@@ -211,4 +196,4 @@ fn strings(it: impl Iterator<Item = String>) -> ModelRc<SharedString> {
     ))
 }
 
-use fill::{load_candidates, refresh, refresh_preview, refresh_recent, show_candidates};
+use fill::{refresh, refresh_preview, refresh_recent};

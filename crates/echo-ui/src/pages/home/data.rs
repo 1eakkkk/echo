@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
+use echo_core::convert::format_duration;
 use echo_core::convert::lines::{self, DailyContext, TimeOfDay};
 use echo_core::daytime::{self, DayStart, SystemTz, TimeZone};
 use echo_core::ipc::LiveDelta;
@@ -14,6 +15,7 @@ use echo_core::{Db, stats};
 
 use super::view::{self, HomeView, Inputs, TOP_N};
 use crate::ipc_client;
+use crate::pages::report::period::ReportPeriod;
 
 /// 一次刷新请求（界面线程发出）。
 pub struct Job {
@@ -26,6 +28,7 @@ pub type IconPixels = Option<(u32, u32, Vec<u8>)>;
 
 pub struct Output {
     pub view: HomeView,
+    pub report: Option<String>,
     /// 本次新出现的应用图标（每个应用只发一次）
     pub icons: Vec<(AppId, IconPixels)>,
 }
@@ -33,6 +36,8 @@ pub struct Output {
 #[derive(Default)]
 pub struct Worker {
     db: Option<Db>,
+    /// 上周的报告入口只在跨周或切换「一天的起点」后重查。
+    report: Option<(ReportPeriod, DayStart, Option<String>)>,
     names: HashMap<AppId, String>,
     icons_sent: HashSet<AppId>,
     /// 「今日一句」按（逻辑日、时段、是否有数据）固定下来，避免每 5 秒换一句
@@ -129,7 +134,29 @@ impl Worker {
             names: &self.names,
             bobo_line,
         });
-        Output { view, icons }
+        let report = self.weekly_report(summary.day, start);
+        Output {
+            view,
+            icons,
+            report,
+        }
+    }
+
+    /// 统计上周时长可能遍历大量历史记录，不在首页首次绘制前同步执行。
+    fn weekly_report(&mut self, today: time::Date, start: DayStart) -> Option<String> {
+        let p = ReportPeriod::latest(0, today);
+        if let Some((week, day_start, text)) = &self.report
+            && *week == p
+            && *day_start == start
+        {
+            return text.clone();
+        }
+        let range = daytime::days_range(p.first(), p.last(), start, &SystemTz);
+        let secs = stats::screen_secs(self.db.as_ref()?.conn(), range.into()).ok()?;
+        let text =
+            (secs > 0).then(|| format!("{} · 屏幕时间 {}", p.label(today), format_duration(secs)));
+        self.report = Some((p, start, text.clone()));
+        text
     }
 
     /// 查库：今日汇总、昨天同一时间的时长、相处天数。数据库不可用时返回 `None`。

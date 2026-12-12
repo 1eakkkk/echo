@@ -68,6 +68,10 @@ export component Card inherits Rectangle {
 /// 进度条 / 占比横条：高 6，全圆角，轨道 surface-2。`value` 取 0–1，变化时 400ms 生长。
 export component ProgressBar {
     in property <float> value;
+    in property <float> grow: 1;
+    // 只插值目标比例。入场由页面统一驱动，改变窗口尺寸时直接跟随可用宽度。
+    property <float> share: clamp(root.value, 0, 1);
+    animate share { duration: Theme.move-number; easing: Theme.ease; }
     in property <brush> color: Theme.accent;
     in property <brush> track: Theme.surface-2;
 
@@ -89,10 +93,9 @@ export component ProgressBar {
         x: 0;
         height: parent.height;
         // 有值时至少保留一个圆点，避免出现「看不见的 0.1%」
-        width: root.value <= 0 ? 0px : max(root.height, root.width * min(1, root.value));
+        width: root.share <= 0 ? 0px : max(root.height, root.width * root.share) * root.grow;
         background: root.color;
         border-radius: self.height / 2;
-        animate width { duration: Theme.move-number; easing: Theme.ease; }
     }
 }
 

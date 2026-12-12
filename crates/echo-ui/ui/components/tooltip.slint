@@ -36,6 +36,15 @@ export component Tooltip {
     property <bool> want: root.active && root.text != "";
     property <bool> mine;
 
+    // 共用一个命中区的时间轴换段时，也要重新定位提示并计算悬停时间。
+    public function reset() {
+        if (root.mine) {
+            root.mine = false;
+            TooltipState.shown = false;
+        }
+        if (delay.running) { delay.restart(); }
+    }
+
     changed want => {
         if (!self.want && self.mine) {
             self.mine = false;
@@ -43,7 +52,7 @@ export component Tooltip {
         }
     }
 
-    Timer {
+    delay := Timer {
         interval: 300ms;
         running: root.want && !root.mine;
         triggered => {

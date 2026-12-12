@@ -14,14 +14,7 @@ pub const TOP_N: usize = 5;
 
 const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Segment {
-    /// 在逻辑日里的位置（0–1）
-    pub start: f32,
-    pub end: f32,
-    pub app_id: AppId,
-    pub tip: String,
-}
+pub use crate::pages::timeline::Segment;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AppRow {

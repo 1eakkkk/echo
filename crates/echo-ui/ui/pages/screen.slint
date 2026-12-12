@@ -47,6 +47,8 @@ export component ScreenPage {
             grow: root.grow;
         }
         if root.show-list && ScreenData.has-data: ScreenAppTable {
+            viewport-top: -scroll.scroll-y - self.y;
+            viewport-height: scroll.visible-height;
             grow: root.grow;
         }
         if root.show-list && !ScreenData.has-data: EmptyState {

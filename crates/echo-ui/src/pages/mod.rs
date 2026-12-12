@@ -11,14 +11,18 @@ use crate::AppWindow;
 use crate::app::AppCtx;
 
 pub mod achievement;
+mod app_picker;
 pub mod home;
 pub mod keyboard;
 pub mod notifications;
 pub mod report;
 pub mod screen;
 pub mod settings;
+pub(crate) mod timeline;
 
 pub fn setup_all(ui: &AppWindow, ctx: &Rc<AppCtx>) {
+    app_picker::setup(ui, ctx);
+    timeline::setup(ui);
     home::setup(ui, ctx);
     screen::setup(ui, ctx);
     keyboard::setup(ui, ctx);
@@ -29,7 +33,7 @@ pub fn setup_all(ui: &AppWindow, ctx: &Rc<AppCtx>) {
 }
 
 /// 保持模型和未变行的身份，避免每次刷新都重建 Slint 重复项、打断动画。
-/// 一次通知所有新增行（尤其是首次加载热力图和时间轴时）。
+/// 一次通知所有新增行（尤其是首次加载热力图时）。
 fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
     let old = model.row_count();
     let new = items.len();

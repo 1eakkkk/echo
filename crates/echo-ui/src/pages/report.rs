@@ -11,7 +11,7 @@ mod export;
 mod long;
 #[cfg(test)]
 mod long_tests;
-mod period;
+pub(super) mod period;
 pub(crate) mod png_out;
 pub mod render;
 mod view;
@@ -24,10 +24,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
 
-use echo_core::convert::format_duration;
 use echo_core::daytime::{self, SystemTz};
-use echo_core::model::TimeRange;
-use echo_core::stats;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use time::Date;
 
@@ -56,8 +53,6 @@ struct ReportState {
     since: Cell<Option<Date>>,
     cards: Rc<VecModel<ReportCardData>>,
     saved: RefCell<Option<PathBuf>>,
-    /// 主页入口已经查过的那一周（周一）
-    home_checked: Cell<Option<Date>>,
 }
 
 thread_local! {
@@ -84,7 +79,6 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         since: Cell::new(None),
         cards: Rc::new(VecModel::default()),
         saved: RefCell::new(None),
-        home_checked: Cell::new(None),
     });
     STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
 
@@ -119,15 +113,6 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     ui.global::<HomeData>().on_open_report(move || {
         if let Some(ui) = weak.upgrade() {
             open(&ui, 0, Page::Home);
-        }
-    });
-
-    let w = Rc::downgrade(&state);
-    ctx.on_page_shown(move |page| {
-        if page == Page::Home
-            && let Some(s) = w.upgrade()
-        {
-            s.check_home_entry();
         }
     });
 }
@@ -300,31 +285,6 @@ impl ReportState {
                 d.set_notice("没能保存图片，换个位置再试试".into());
                 d.set_notice_ok(false);
             }
-        }
-    }
-
-    /// 主页底部入口：上周有数据时显示「上周周报已生成」。
-    fn check_home_entry(&self) {
-        let Some(ui) = self.ui.upgrade() else { return };
-        let today = today(&self.ctx);
-        let p = ReportPeriod::latest(0, today);
-        if self.home_checked.get() == Some(p.first()) {
-            return;
-        }
-        let start = self.ctx.config().day_start();
-        let (s, e) = daytime::days_range(p.first(), p.last(), start, &SystemTz);
-        let secs = self
-            .ctx
-            .with_db(|db| stats::screen_secs(db.conn(), TimeRange::new(s, e)));
-        let Some(Ok(secs)) = secs else { return };
-        self.home_checked.set(Some(p.first()));
-        let h = ui.global::<HomeData>();
-        h.set_show_report(secs > 0);
-        if secs > 0 {
-            h.set_report_title("上周周报已生成".into());
-            h.set_report_text(
-                format!("{} · 屏幕时间 {}", p.label(today), format_duration(secs)).into(),
-            );
         }
     }
 }

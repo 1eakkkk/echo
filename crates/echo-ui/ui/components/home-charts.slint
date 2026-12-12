@@ -7,13 +7,7 @@ import { Label } from "basics.slint";
 import { ProgressBar } from "card.slint";
 import { Tooltip } from "tooltip.slint";
 
-/// 时间色带上的一段（位置是逻辑日内的比例 0–1）。
-export struct HomeTimelineSegment {
-    start: float,
-    end: float,
-    app-id: int,
-    tip: string,
-}
+import { TimelineTrack, TimelineSegment } from "timeline.slint";
 
 /// 本周的一天。
 export struct HomeWeekDay {
@@ -40,7 +34,7 @@ export struct HomeAppRow {
 /// 24 小时时间色带：高 8、全圆角轨道，按应用数据色着色，离开的时段露出轨道；悬停显示应用和时段。
 /// 下方是 5 个刻度（`ticks`，从一天的起点开始每 6 小时一个）。
 export component TimelineBand {
-    in property <[HomeTimelineSegment]> segments;
+    in property <[TimelineSegment]> segments;
     in property <[string]> ticks;
     in property <float> grow: 1;
 
@@ -51,46 +45,12 @@ export component TimelineBand {
     VerticalLayout {
         spacing: Theme.space-4;
 
-        area := Rectangle {
+        TimelineTrack {
             height: root.band-height + 2 * root.hit-pad;
-
-            track := Rectangle {
-                y: root.hit-pad;
-                height: root.band-height;
-                background: Theme.surface-2;
-                border-radius: self.height / 2;
-                clip: true;
-
-                // 入场：从左往右展开
-                Rectangle {
-                    x: 0;
-                    width: track.width * root.grow;
-                    height: track.height;
-                    clip: true;
-
-                    for seg in root.segments: Rectangle {
-                        x: seg.start * track.width;
-                        y: 0;
-                        width: max(1px, (seg.end - seg.start) * track.width);
-                        height: track.height;
-                        background: Theme.data-color(seg.app-id);
-                    }
-                }
-            }
-
-            for seg in root.segments: Rectangle {
-                property <length> w: max(6px, (seg.end - seg.start) * track.width);
-                x: seg.start * track.width + ((seg.end - seg.start) * track.width - self.w) / 2;
-                y: 0;
-                width: self.w;
-                height: area.height;
-
-                ta := TouchArea { }
-                Tooltip {
-                    text: seg.tip;
-                    active: ta.has-hover;
-                }
-            }
+            hit-pad: root.hit-pad;
+            radius: root.band-height / 2;
+            segments: root.segments;
+            grow: root.grow;
         }
 
         Rectangle {
@@ -151,12 +111,13 @@ export component WeekBars {
                     property <length> room: col.height - Theme.space-8;
                     width: min(col.width * 0.6, 32px);
                     x: (col.width - self.width) / 2;
-                    height: day.value <= 0 ? 0px : max(Theme.radius-xs, self.room * min(1, day.value) * root.grow);
+                    property <float> fraction: min(1, day.value);
+                    animate fraction { duration: Theme.move-number; easing: Theme.ease; }
+                    height: self.fraction <= 0 ? 0px : max(Theme.radius-xs, self.room * self.fraction * root.grow);
                     y: col.height - self.height;
                     border-top-left-radius: Theme.radius-xs;
                     border-top-right-radius: Theme.radius-xs;
                     background: day.today ? Theme.accent : Theme.border-strong;
-                    animate height { duration: Theme.move-number; easing: Theme.ease; }
                 }
 
                 Tooltip {
@@ -251,7 +212,8 @@ export component AppRankRow {
             }
 
             ProgressBar {
-                value: root.app.share * root.grow;
+                value: root.app.share;
+                grow: root.grow;
                 color: Theme.data-color(root.app.app-id);
             }
         }

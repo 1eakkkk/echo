@@ -161,6 +161,7 @@ export component ScreenSparkline {
 
 /// 应用表格的列宽（表头和每一行共用）。
 export global ScreenTableCols {
+    out property <length> row-height: 48px;
     out property <length> duration: 112px;
     out property <length> share: 168px;
     out property <length> trend: 88px;
@@ -172,8 +173,8 @@ export component ScreenAppTableRow inherits Rectangle {
     in property <float> grow: 1;
     callback clicked();
 
-    height: 48px;
-    // 展开长列表时跳过视口外的整行；焦点环需要向外延伸。
+    in property <bool> in-view;
+    height: ScreenTableCols.row-height + 1px;
     clip: !focus.show-ring;
     accessible-role: button;
     accessible-label: root.app.name + "，" + root.app.duration + "，" + root.app.percent;
@@ -190,7 +191,11 @@ export component ScreenAppTableRow inherits Rectangle {
         animate background { duration: Theme.dur-micro; easing: Theme.ease; }
     }
 
-    HorizontalLayout {
+    Rectangle { y: 0; height: 1px; background: Theme.border; }
+    if root.in-view || focus.show-ring: HorizontalLayout {
+        y: 1px;
+        width: root.width;
+        height: ScreenTableCols.row-height;
         padding-left: Theme.space-12;
         padding-right: Theme.space-12;
         spacing: Theme.space-16;
@@ -223,7 +228,8 @@ export component ScreenAppTableRow inherits Rectangle {
                 alignment: center;
                 horizontal-stretch: 1;
                 ProgressBar {
-                    value: root.app.share * root.grow;
+                    value: root.app.share;
+                    grow: root.grow;
                     color: Theme.data-color(root.app.app-id);
                 }
             }

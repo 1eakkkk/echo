@@ -7,7 +7,8 @@
 import { Theme, Layout } from "../theme.slint";
 import { Page, Router } from "../router.slint";
 import { ScrollView, EmptyState, SkeletonBlock, Card, EntryCard, Callout, Chip, Button, ButtonKind, Icons, Label, VDivider, BoboPose } from "../components.slint";
-import { HomeTimelineSegment, HomeWeekDay, HomeAppRow, TimelineBand, WeekBars, AppRankRow } from "../components/home-charts.slint";
+import { TimelineSegment } from "../components/timeline.slint";
+import { HomeWeekDay, HomeAppRow, TimelineBand, WeekBars, AppRankRow } from "../components/home-charts.slint";
 import { Greeting, ScreenTimeValue, StatCard } from "../components/home-cards.slint";
 
 /// 主页的数据与回调（Rust：`ui.global::<HomeData>()`）。
@@ -31,7 +32,7 @@ export global HomeData {
     in-out property <int> screen-minutes;
     /// 中性环比，例如「比昨天这时多 20 分钟」；为空时不显示
     in-out property <string> screen-compare;
-    in-out property <[HomeTimelineSegment]> timeline;
+    in-out property <[TimelineSegment]> timeline;
     in-out property <[string]> timeline-ticks: ["4:00", "10:00", "16:00", "22:00", "4:00"];
 
     // 统计卡

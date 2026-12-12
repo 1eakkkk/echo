@@ -43,7 +43,8 @@ src/fonts.rs          嵌入字体注册（HarmonyOS Sans SC 齐全才用，否�
    - `setup` 里设初值、挂 `ScreenData` 的回调；耗时查询放在 `ctx.on_page_shown(|page| ...)` 里，页面切到前台时再做。
    - 查数据库：`ctx.with_db(|db| ...)`，返回 `None` 表示还没有数据库（显示空状态）。
    - 改设置：`ctx.update_config(|cfg| ...)`（自动保存并通知 daemon）。
-   - 和 daemon 通信：`ctx.pipe.request(&Request::...)` 是同步命名管道调用，默认超时 200 ms。周期查询放在工作线程；需要合并实时增量时参考 [ipc_client::live_snapshot](src/ipc_client.rs)。
+   - 设置页控制命令通过 `ctx.pipe.enqueue` 排队，避免在界面线程等待管道。配置写入成功后自动合并待发的重载通知，窗口关闭后由 `ctx.pipe.finish()` 等待队列处理完毕。
+   - 周期查询放在各页面的工作线程。需要合并实时增量时参考 [ipc_client::live_snapshot](src/ipc_client.rs)。
 
 全局名称：`HomeData` / `ScreenData` / `KeyboardData` / `NotificationsData` / `SettingsData` / `ReportData` / `AchievementData`；`Page::{Home, Screen, Keyboard, Notifications, Settings, Report, Achievements}`；`Router.go(Page.xxx)` 跳页。新加全局要在 `ui/app.slint` 里 export，Rust 才能访问。
 
@@ -79,6 +80,12 @@ src/fonts.rs          嵌入字体注册（HarmonyOS Sans SC 齐全才用，否�
 | `EmptyState` | 波波 + 标题 + 说明 + 可选按钮（`action-text` / `action()`） |
 | `SkeletonBlock` | 骨架屏占位块：首次加载时按真实版式摆放，轻微呼吸（减少动画时静止）；放在 `surface-2` 底上时设 `on-muted` |
 | `NavItem` / `TitleBar` | 侧边栏项（`motion: NavMotion.*` 悬停微动效）、标题栏（框架内部使用）；选中底色是侧边栏共享的滑动指示块 |
+
+## 大数据量下的绘制
+
+- 主页与日视图共用 [TimelineTrack](ui/components/timeline.slint)。[Rust](src/pages/timeline.rs) 根据物理宽度生成一行像素，Slint 拉伸到色带高度。时间段按起点排序、互不重叠，供二分查找悬停提示。数据变化时替换整个模型，保证缓存的图像随之更新。
+- 展开的应用表按行高计算可见范围，上下各多绘制两行。所有行保留键盘和无障碍入口。设置和通知页共用的应用选择器在后台查询最近使用时间，只创建一屏和一行缓冲区的控件。
+- 图表的入场进度由页面驱动，柱高和横条宽度从当前比例直接计算。仅当数据比例改变时单独插值，避免在入场或调整窗口大小时逐帧重新启动过渡。
 
 ## 导航与调试
 

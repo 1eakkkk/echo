@@ -154,6 +154,8 @@ export component ScreenMainChart inherits Card {
 
 /// 应用表格：表头 + 每行（图标、名称、时长、占比横条、迷你趋势线），点击进入详情。
 export component ScreenAppTable inherits Card {
+    in property <length> viewport-top;
+    in property <length> viewport-height;
     flat: true;
     in property <float> grow: 1;
 
@@ -181,9 +183,17 @@ export component ScreenAppTable inherits Card {
         Label { width: ScreenTableCols.share; text: "占比"; style: Theme.caption; color: Theme.text-2; }
         Label { width: ScreenTableCols.trend; text: "趋势"; style: Theme.caption; color: Theme.text-2; }
     }
-    for app in ScreenData.apps: VerticalLayout {
-        Divider { }
-        ScreenAppTableRow {
+    // 固定行高，窗口外只保留键盘焦点和无障碍入口。上下各预留两行供惯性滚动。
+    rows := Rectangle {
+        property <length> stride: ScreenTableCols.row-height + 1px;
+        property <int> first: floor((root.viewport-top - self.y) / self.stride) - 2;
+        property <int> last: ceil((root.viewport-top + root.viewport-height - self.y) / self.stride) + 2;
+        height: self.stride * ScreenData.apps.length;
+
+        for app[i] in ScreenData.apps: ScreenAppTableRow {
+            y: i * rows.stride;
+            width: rows.width;
+            in-view: i >= rows.first && i < rows.last;
             app: app;
             grow: root.grow;
             clicked => { ScreenData.open-app(app.app-id); }

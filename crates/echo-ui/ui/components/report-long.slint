@@ -68,33 +68,37 @@ component Pill inherits Rectangle {
 }
 
 /// 一节：编号 + 标题 + 一句说明，下面放内容。
-component LongSection inherits VerticalLayout {
+component LongSection inherits Rectangle {
     in property <string> number;
     in property <string> title;
     in property <string> caption;
 
-    spacing: Theme.space-16;
-
+    // 长图滚动时整节跳过视口外的图表和文字。
+    clip: true;
     VerticalLayout {
-        spacing: Theme.space-4;
-        HorizontalLayout {
-            spacing: Theme.space-8;
-            alignment: start;
-            Label { text: root.number; style: Theme.overline; color: Theme.accent-strong; }
-            VerticalLayout {
-                alignment: center;
-                Rectangle { width: 16px; height: 1.5px; background: Theme.accent; }
+        spacing: Theme.space-16;
+
+        VerticalLayout {
+            spacing: Theme.space-4;
+            HorizontalLayout {
+                spacing: Theme.space-8;
+                alignment: start;
+                Label { text: root.number; style: Theme.overline; color: Theme.accent-strong; }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 16px; height: 1.5px; background: Theme.accent; }
+                }
+                Label { text: root.title; style: Theme.heading; font-size: 18px; }
             }
-            Label { text: root.title; style: Theme.heading; font-size: 18px; }
+            if root.caption != "": Label {
+                text: root.caption;
+                style: Theme.body;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
         }
-        if root.caption != "": Label {
-            text: root.caption;
-            style: Theme.body;
-            color: Theme.text-2;
-            wrap: word-wrap;
-        }
+        @children
     }
-    @children
 }
 
 /// 白底面板。

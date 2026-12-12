@@ -17,7 +17,8 @@ use echo_core::ipc::{PauseFor, Request, Response};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::app::AppCtx;
-use crate::{AppChoice, AppWindow, DeveloperData, ExcludedApp, Page, SettingsData, theme};
+use crate::ipc_client::{DEFAULT_TIMEOUT, request};
+use crate::{AppWindow, DeveloperData, ExcludedApp, Page, SettingsData, theme};
 
 /// 离开判定可选的分钟数（与 settings.slint 的 `idle-options` 一致）。
 const IDLE_OPTIONS: [u32; 5] = [3, 5, 10, 15, 30];
@@ -27,19 +28,10 @@ const DAY_START_SLOTS: i32 = 13;
 /// 页面状态（只在界面线程使用）。
 #[derive(Default)]
 struct State {
-    /// 「添加排除应用」的候选（按最近使用排序），弹出时从数据库重新读取
-    candidates: RefCell<Vec<Candidate>>,
     /// 最近一次导出的目录（「打开文件夹」用）
     export_dir: RefCell<Option<PathBuf>>,
     /// 只有最近一次请求可以更新状态（切页、手动刷新、暂停/恢复可能相继发生）。
     status_seq: Arc<AtomicU64>,
-}
-
-#[derive(Clone)]
-struct Candidate {
-    id: i64,
-    exe: String,
-    label: String,
 }
 
 pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
@@ -52,7 +44,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
 
     setup_developer(ui, ctx, &state);
     setup_appearance(ui, ctx);
-    setup_record(ui, ctx, &state);
+    setup_record(ui, ctx);
     setup_privacy(ui, ctx, &state);
 
     let weak = ui.as_weak();
@@ -199,7 +191,7 @@ fn setup_appearance(ui: &AppWindow, ctx: &Rc<AppCtx>) {
 
 // ---------------------------------------------------------------- 记录
 
-fn setup_record(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
+fn setup_record(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     let data = ui.global::<SettingsData>();
 
     let (weak, c) = (ui.as_weak(), ctx.clone());
@@ -223,21 +215,6 @@ fn setup_record(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
         };
         c.update_config(|cfg| cfg.record.idle_minutes = minutes);
         load_from_config(&ui, &c);
-    });
-
-    let (weak, c, s) = (ui.as_weak(), ctx.clone(), state.clone());
-    data.on_load_candidates(move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let list = c.with_db(load_candidates).unwrap_or_default();
-        *s.candidates.borrow_mut() = list;
-        show_candidates(&ui, &c, &s, "");
-    });
-
-    let (weak, c, s) = (ui.as_weak(), ctx.clone(), state.clone());
-    data.on_search_candidates(move |text| {
-        if let Some(ui) = weak.upgrade() {
-            show_candidates(&ui, &c, &s, &text);
-        }
     });
 
     let (weak, c) = (ui.as_weak(), ctx.clone());
@@ -286,80 +263,6 @@ fn idle_index(minutes: u32) -> i32 {
         .iter()
         .position(|&m| m == minutes)
         .map_or(-1, |i| i as i32)
-}
-
-/// 应用名首字（色块里显示）。
-fn initial(label: &str) -> String {
-    label
-        .chars()
-        .find(|c| !c.is_whitespace())
-        .map_or_else(|| "?".into(), |c| c.to_uppercase().collect())
-}
-
-/// 数据库里的全部应用，最近使用的排在前面（从没有前台记录的按首次出现时间）。
-fn load_candidates(db: &Db) -> Vec<Candidate> {
-    let apps = match db.apps() {
-        Ok(apps) => apps,
-        Err(e) => {
-            echo_core::log_warn!("读取应用列表失败：{e}");
-            return Vec::new();
-        }
-    };
-    let last_used: std::collections::HashMap<i64, i64> = db
-        .conn()
-        .prepare("SELECT app_id, MAX(end_ts) FROM focus_span GROUP BY app_id")
-        .and_then(|mut stmt| {
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut list: Vec<(i64, Candidate)> = apps
-        .iter()
-        .map(|a| {
-            let recent = last_used.get(&a.id).copied().unwrap_or(a.first_seen);
-            let c = Candidate {
-                id: a.id,
-                exe: a.exe_name.clone(),
-                label: a.label().to_string(),
-            };
-            (recent, c)
-        })
-        .collect();
-    list.sort_by(|a, b| b.0.cmp(&a.0));
-    // 同名 exe（不同路径）只留最近的一个
-    let mut seen = std::collections::HashSet::new();
-    list.into_iter()
-        .map(|(_, c)| c)
-        .filter(|c| seen.insert(c.exe.to_lowercase()))
-        .collect()
-}
-
-fn matches_query(c: &Candidate, query: &str) -> bool {
-    let q = query.trim().to_lowercase();
-    q.is_empty() || c.label.to_lowercase().contains(&q) || c.exe.to_lowercase().contains(&q)
-}
-
-/// 按搜索词过滤候选，去掉已经排除的，推给界面。
-fn show_candidates(ui: &AppWindow, ctx: &AppCtx, state: &State, query: &str) {
-    let cfg = ctx.config();
-    let all = state.candidates.borrow();
-    let items: Vec<AppChoice> = all
-        .iter()
-        .filter(|c| !cfg.record.is_excluded(&c.exe) && matches_query(c, query))
-        .map(|c| AppChoice {
-            id: c.id as i32,
-            exe: c.exe.as_str().into(),
-            label: c.label.as_str().into(),
-            initial: initial(&c.label).into(),
-        })
-        .collect();
-    let data = ui.global::<SettingsData>();
-    data.set_candidates_empty(if all.is_empty() {
-        "还没有记录到任何应用".into()
-    } else {
-        "没有找到应用".into()
-    });
-    data.set_candidates(ModelRc::new(VecModel::from(items)));
 }
 
 /// 把配置里的排除列表（exe 名）配上数据库里的显示名，推给界面。
@@ -422,18 +325,22 @@ fn setup_privacy(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
             1 => PauseFor::Minutes(60),
             _ => PauseFor::UntilTomorrow,
         };
-        if let Err(e) = c.pipe.request(&Request::Pause { duration }) {
-            echo_core::log_warn!("暂停记录失败：{e}");
-        }
+        c.pipe.enqueue(move |pipe| {
+            if let Err(e) = request(pipe, &Request::Pause { duration }, DEFAULT_TIMEOUT) {
+                echo_core::log_warn!("暂停记录失败：{e}");
+            }
+        });
         refresh_status(&ui, &c, &s);
     });
 
     let (weak, c, s) = (ui.as_weak(), ctx.clone(), state.clone());
     data.on_resume(move || {
         let Some(ui) = weak.upgrade() else { return };
-        if let Err(e) = c.pipe.request(&Request::Resume) {
-            echo_core::log_warn!("恢复记录失败：{e}");
-        }
+        c.pipe.enqueue(move |pipe| {
+            if let Err(e) = request(pipe, &Request::Resume, DEFAULT_TIMEOUT) {
+                echo_core::log_warn!("恢复记录失败：{e}");
+            }
+        });
         refresh_status(&ui, &c, &s);
     });
 
@@ -461,13 +368,14 @@ fn setup_privacy(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
 
 /// 管道繁忙时可能等待 200ms，不在切页回调中等待。
 fn refresh_status(ui: &AppWindow, ctx: &AppCtx, state: &State) {
-    let pipe = ctx.pipe.name().to_owned();
     let weak = ui.as_weak();
     let latest = state.status_seq.clone();
     let seq = latest.fetch_add(1, Ordering::Relaxed) + 1;
-    std::thread::spawn(move || {
-        let result =
-            crate::ipc_client::request(&pipe, &Request::Status, crate::ipc_client::DEFAULT_TIMEOUT);
+    ctx.pipe.enqueue(move |pipe| {
+        if seq != latest.load(Ordering::Relaxed) {
+            return;
+        }
+        let result = request(pipe, &Request::Status, DEFAULT_TIMEOUT);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             if seq == latest.load(Ordering::Relaxed) {
                 apply_status(&ui, result);
@@ -576,10 +484,9 @@ fn start_delete(ui: &AppWindow, ctx: &AppCtx) {
         return;
     }
     data.set_deleting(true);
-    let pipe = ctx.pipe.name().to_string();
     let weak = ui.as_weak();
-    std::thread::spawn(move || {
-        let result = delete_everything(&pipe);
+    ctx.pipe.enqueue(move |pipe| {
+        let result = delete_everything(pipe);
         let _ = slint::invoke_from_event_loop(move || {
             let Some(ui) = weak.upgrade() else { return };
             let data = ui.global::<SettingsData>();
@@ -601,7 +508,6 @@ fn start_delete(ui: &AppWindow, ctx: &AppCtx) {
 }
 
 fn delete_everything(pipe: &str) -> Result<(), String> {
-    use crate::ipc_client::{DEFAULT_TIMEOUT, request};
     let send = |req: Request| {
         if let Err(e) = request(pipe, &req, DEFAULT_TIMEOUT) {
             echo_core::log_warn!("通知 daemon 失败（{req:?}）：{e}");
@@ -829,13 +735,6 @@ mod tests {
     }
 
     #[test]
-    fn initials() {
-        assert_eq!(initial("chrome"), "C");
-        assert_eq!(initial("  微信"), "微");
-        assert_eq!(initial(""), "?");
-    }
-
-    #[test]
     fn pause_text() {
         let tz = FixedOffset(8 * 3600);
         // 2026-01-01 10:00 (UTC+8)
@@ -849,18 +748,5 @@ mod tests {
             pause_status_text(Some(now + 18 * 3600), now, &tz),
             "已暂停，明天 4:00 恢复"
         );
-    }
-
-    #[test]
-    fn query_matches_label_or_exe() {
-        let c = Candidate {
-            id: 1,
-            exe: "KeePass.exe".into(),
-            label: "KeePass Password Safe".into(),
-        };
-        assert!(matches_query(&c, ""));
-        assert!(matches_query(&c, "keepass"));
-        assert!(matches_query(&c, "password"));
-        assert!(!matches_query(&c, "chrome"));
     }
 }

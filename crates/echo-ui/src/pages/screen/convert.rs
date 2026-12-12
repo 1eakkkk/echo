@@ -2,12 +2,12 @@
 
 use slint::{Image, ModelRc, SharedString, VecModel};
 
-use super::charts::{Bar, HeatCell, LegendItem, Segment, SimpleBar, Tick};
+use super::charts::{Bar, HeatCell, LegendItem, SimpleBar, Tick};
 use super::detail::DetailView;
 use super::view::{self, ScreenView};
 use crate::{
     ScreenAppRow, ScreenBar, ScreenBarSeg, ScreenData, ScreenDetail, ScreenHeatCell,
-    ScreenLegendItem, ScreenSimpleBar, ScreenStat, ScreenTick, ScreenTimelineSeg,
+    ScreenLegendItem, ScreenSimpleBar, ScreenStat, ScreenTick,
 };
 
 fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
@@ -61,19 +61,6 @@ fn ticks(v: &[Tick]) -> ModelRc<ScreenTick> {
             .map(|t| ScreenTick {
                 at: t.at,
                 label: t.label.as_str().into(),
-            })
-            .collect(),
-    )
-}
-
-fn timeline(v: &[Segment]) -> ModelRc<ScreenTimelineSeg> {
-    model(
-        v.iter()
-            .map(|s| ScreenTimelineSeg {
-                start: s.start,
-                end: s.end,
-                app_id: id(s.app_id),
-                tip: s.tip.as_str().into(),
             })
             .collect(),
     )
@@ -152,7 +139,7 @@ pub fn apply_view(d: &ScreenData, v: &ScreenView, old: &ScreenView) {
 
     // ModelRc 按身份比较。时钟走动或切回页面时，不要连未改变的图表一起重建。
     if v.timeline != old.timeline {
-        d.set_timeline(timeline(&v.timeline));
+        d.set_timeline(crate::pages::timeline::model(&v.timeline));
     }
     if v.hour_ticks != old.hour_ticks {
         d.set_hour_ticks(ticks(&v.hour_ticks));

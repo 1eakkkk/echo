@@ -26,7 +26,7 @@ use std::sync::mpsc;
 
 use echo_core::daytime::{self, SystemTz};
 use echo_core::model::AppId;
-use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use time::Date;
 
 use self::period::{Mode, Period};
@@ -274,7 +274,12 @@ impl ScreenState {
         };
         let shown: Vec<ScreenAppRow> = rows[..n].iter().map(|r| self.app_row(r)).collect();
         let d = ui.global::<ScreenData>();
-        super::sync_model(&self.apps, shown);
+        // 大表收起或切换期间时只发一次重置通知，避免逐行移除触发连续的布局更新。
+        if self.apps.row_count().saturating_sub(n) > APPS_COLLAPSED {
+            self.apps.set_vec(shown);
+        } else {
+            super::sync_model(&self.apps, shown);
+        }
         d.set_app_count(rows.len() as i32);
         d.set_show_all(self.show_all.get());
     }

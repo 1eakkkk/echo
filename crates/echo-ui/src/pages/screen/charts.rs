@@ -12,14 +12,7 @@ use time::Date;
 use super::period::{month_day, weekday_name};
 use super::view::{app_name, clock};
 
-/// 时间轴上的一段（位置是逻辑日内的比例 0–1）。
-#[derive(Debug, Clone, PartialEq)]
-pub struct Segment {
-    pub start: f32,
-    pub end: f32,
-    pub app_id: AppId,
-    pub tip: String,
-}
+pub use crate::pages::timeline::Segment;
 
 /// 坐标轴刻度：`at` 是 0–1 的位置。
 #[derive(Debug, Clone, PartialEq)]

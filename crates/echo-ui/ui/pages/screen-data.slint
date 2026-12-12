@@ -1,10 +1,11 @@
 // 屏幕使用页的数据与回调（Rust：`ui.global::<ScreenData>()`，见 src/pages/screen.rs）。
 // 单独成文件，页面的各个部件（screen-parts / screen-detail）都能 import，而不会循环引用。
 
-import { ScreenTick, ScreenTimelineSeg, ScreenSimpleBar, ScreenBar, ScreenLegendItem } from "../components/screen-charts.slint";
+import { TimelineSegment } from "../components/timeline.slint";
+import { ScreenTick, ScreenSimpleBar, ScreenBar, ScreenLegendItem } from "../components/screen-charts.slint";
 import { ScreenHeatCell, ScreenAppRow } from "../components/screen-calendar.slint";
 
-export { ScreenTick, ScreenTimelineSeg, ScreenSimpleBar, ScreenBar, ScreenLegendItem, ScreenHeatCell, ScreenAppRow }
+export { ScreenTick, ScreenSimpleBar, ScreenBar, ScreenLegendItem, ScreenHeatCell, ScreenAppRow }
 export { ScreenBarSeg } from "../components/screen-charts.slint";
 
 /// 汇总里的一个小数字（日均 / 最长连续专注 / 最常用）。
@@ -51,7 +52,7 @@ export global ScreenData {
     in-out property <ScreenStat> stat-b;
 
     // ---------------------------------------------------------------- 主图
-    in-out property <[ScreenTimelineSeg]> timeline;
+    in-out property <[TimelineSegment]> timeline;
     in-out property <[ScreenTick]> hour-ticks;
     in-out property <[ScreenSimpleBar]> hourly;
     /// 「现在」在日视图时间轴上的位置（0–1），不是今天时为 -1

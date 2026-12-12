@@ -1,6 +1,5 @@
 //! 把配置、预览和通知历史填进 `NotificationsData`。
 
-use echo_core::Db;
 use echo_core::daytime::SystemTz;
 use echo_core::notifications::recent_notifications;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -8,7 +7,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use super::{State, strings, view};
 use crate::app::AppCtx;
 use crate::card::content::pose;
-use crate::{AppChoice, AppWindow, NotifLimit, NotifPreview, NotifRecent, NotificationsData};
+use crate::{AppWindow, NotifLimit, NotifPreview, NotifRecent, NotificationsData};
 
 /// 「最近的提醒」显示几条。
 const RECENT_LIMIT: usize = 8;
@@ -183,64 +182,4 @@ fn initial(label: &str) -> String {
         .chars()
         .find(|c| !c.is_whitespace())
         .map_or_else(|| "?".into(), |c| c.to_uppercase().collect())
-}
-
-/// 数据库里的应用，最近使用的在前；同名 exe 只留一个。
-pub fn load_candidates(db: &Db) -> Vec<(i64, String, String)> {
-    let Ok(apps) = db.apps() else {
-        return Vec::new();
-    };
-    let last_used: std::collections::HashMap<i64, i64> = db
-        .conn()
-        .prepare("SELECT app_id, MAX(end_ts) FROM focus_span GROUP BY app_id")
-        .and_then(|mut stmt| {
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut list: Vec<(i64, (i64, String, String))> = apps
-        .iter()
-        .map(|a| {
-            let recent = last_used.get(&a.id).copied().unwrap_or(a.first_seen);
-            (recent, (a.id, a.exe_name.clone(), a.label().to_string()))
-        })
-        .collect();
-    list.sort_by(|a, b| b.0.cmp(&a.0));
-    let mut seen = std::collections::HashSet::new();
-    list.into_iter()
-        .map(|(_, c)| c)
-        .filter(|c| seen.insert(c.1.to_lowercase()))
-        .collect()
-}
-
-/// 过滤掉已经设了额度的应用，按搜索词推给界面。
-pub fn show_candidates(ui: &AppWindow, ctx: &AppCtx, state: &State, query: &str) {
-    let cfg = ctx.config();
-    let q = query.trim().to_lowercase();
-    let all = state.candidates.borrow();
-    let items: Vec<AppChoice> = all
-        .iter()
-        .filter(|(_, exe, label)| {
-            !super::has_limit(&cfg, exe)
-                && (q.is_empty()
-                    || label.to_lowercase().contains(&q)
-                    || exe.to_lowercase().contains(&q))
-        })
-        .map(|(id, exe, label)| AppChoice {
-            id: *id as i32,
-            exe: exe.as_str().into(),
-            label: label.as_str().into(),
-            initial: initial(label).into(),
-        })
-        .collect();
-    let data = ui.global::<NotificationsData>();
-    data.set_candidates_empty(
-        if all.is_empty() {
-            "还没有记录到任何应用"
-        } else {
-            "没有找到应用"
-        }
-        .into(),
-    );
-    data.set_candidates(ModelRc::new(VecModel::from(items)));
 }

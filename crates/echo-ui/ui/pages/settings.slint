@@ -3,11 +3,10 @@
 
 import { Theme } from "../theme.slint";
 import { ScrollView, PageHeader, Card, Label, Divider, VDivider, Dropdown, Switch, Button, ButtonKind, Icon, Icons, Bobo, BoboPose } from "../components.slint";
-import { SettingsNav, ThemeChoice, SettingRow, AccentSwatch, AppPicker, AppChoice, ConfirmDialog } from "settings-parts.slint";
+import { SettingsNav, ThemeChoice, SettingRow, AccentSwatch, AppPicker, ConfirmDialog } from "settings-parts.slint";
 import { DeveloperPanel } from "developer.slint";
 import { BirthdayPicker } from "../components/celebrate-birthday.slint";
 
-export { AppChoice }
 
 /// 排除列表里的一项。
 export struct ExcludedApp {
@@ -38,10 +37,6 @@ export global SettingsData {
     callback set-day-start(index: int);
     callback set-idle(index: int);
     in property <[ExcludedApp]> excluded;
-    in property <[AppChoice]> candidates;
-    in property <string> candidates-empty: "没有找到应用";
-    callback load-candidates();
-    callback search-candidates(text: string);
     callback add-excluded(exe: string);
     callback remove-excluded(exe: string);
 
@@ -252,10 +247,6 @@ export component SettingsPage {
                                 ? "添加后，Echo 会忽略这些应用的使用和输入记录"
                                 : "已排除 " + SettingsData.excluded.length + " 个应用，不统计使用时间和输入";
                             AppPicker {
-                                items: SettingsData.candidates;
-                                empty-text: SettingsData.candidates-empty;
-                                opened => { SettingsData.load-candidates(); }
-                                search(text) => { SettingsData.search-candidates(text); }
                                 picked(exe) => { SettingsData.add-excluded(exe); }
                             }
                         }

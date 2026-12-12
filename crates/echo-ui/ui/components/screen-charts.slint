@@ -7,10 +7,9 @@ import { Theme } from "../theme.slint";
 import { Label } from "basics.slint";
 import { Tooltip } from "tooltip.slint";
 
-export struct ScreenTick { at: float, label: string }
+import { TimelineTrack, TimelineSegment } from "timeline.slint";
 
-/// 时间轴上的一段（位置是逻辑日内的比例 0–1）。
-export struct ScreenTimelineSeg { start: float, end: float, app-id: int, tip: string }
+export struct ScreenTick { at: float, label: string }
 
 /// 单系列柱：`value` 是相对最大值的比例 0–1。
 export struct ScreenSimpleBar { value: float, label: string, tip: string, highlight: bool, future: bool }
@@ -70,12 +69,13 @@ component BarRow {
         Rectangle {
             width: max(2px, root.slot * 0.6);
             x: (parent.width - self.width) / 2;
-            height: b.value <= 0 ? 0px : max(Theme.radius-xs, (parent.height - Theme.space-4) * min(1, b.value) * root.grow);
+            property <float> fraction: min(1, b.value);
+            animate fraction { duration: Theme.move-number; easing: Theme.ease; }
+            height: self.fraction <= 0 ? 0px : max(Theme.radius-xs, (parent.height - Theme.space-4) * self.fraction * root.grow);
             y: parent.height - self.height;
             border-top-left-radius: min(Theme.radius-xs, self.width / 2);
             border-top-right-radius: min(Theme.radius-xs, self.width / 2);
             background: ta.has-hover ? root.hover-color : root.color;
-            animate height { duration: Theme.move-number; easing: Theme.ease; }
             animate background { duration: Theme.dur-micro; easing: Theme.ease; }
         }
 
@@ -89,7 +89,7 @@ component BarRow {
 /// 日视图：上面是每小时用了多久（单系列柱），下面是按应用着色的 24 小时时间轴，再下面是刻度。
 /// 柱子和时间轴共用同一条横轴（从一天的起点开始）；今天会画一条「现在」的竖线。
 export component ScreenDayChart {
-    in property <[ScreenTimelineSeg]> segments;
+    in property <[TimelineSegment]> segments;
     in property <[ScreenSimpleBar]> hourly;
     in property <[ScreenTick]> ticks;
     in property <float> now-at: -1;
@@ -108,26 +108,11 @@ export component ScreenDayChart {
             grow: root.grow;
         }
 
-        band := Rectangle {
+        band := TimelineTrack {
             height: root.band-height;
-            background: Theme.surface-2;
-            border-radius: Theme.radius-sm;
-            clip: true;
-
-            // 入场：从左往右展开
-            Rectangle {
-                x: 0;
-                width: band.width * root.grow;
-                height: band.height;
-                clip: true;
-
-                for seg in root.segments: Rectangle {
-                    x: seg.start * band.width;
-                    width: max(1px, (seg.end - seg.start) * band.width);
-                    height: band.height;
-                    background: Theme.data-color(seg.app-id);
-                }
-            }
+            radius: Theme.radius-sm;
+            segments: root.segments;
+            grow: root.grow;
 
             // 每 3 小时一道细缝，方便对照刻度
             for k in 7: Rectangle {
@@ -135,20 +120,6 @@ export component ScreenDayChart {
                 width: 1px;
                 height: band.height;
                 background: Theme.surface;
-            }
-
-            // 悬停判定区比细段宽一些，好指
-            for seg in root.segments: Rectangle {
-                property <length> w: max(6px, (seg.end - seg.start) * band.width);
-                x: seg.start * band.width + ((seg.end - seg.start) * band.width - self.w) / 2;
-                width: self.w;
-                height: band.height;
-
-                ta := TouchArea { }
-                Tooltip {
-                    text: seg.tip;
-                    active: ta.has-hover;
-                }
             }
 
             if root.now-at >= 0: Rectangle {
@@ -221,16 +192,18 @@ export component ScreenStackedBars {
                 }
 
                 for seg in bar.segs: Rectangle {
-                    property <length> h: seg.size * plot.inner-h * root.grow;
+                    property <float> size: seg.size;
+                    property <float> base: seg.base;
+                    animate size, base { duration: Theme.move-number; easing: Theme.ease; }
+                    property <length> h: self.size * plot.inner-h * root.grow;
                     width: root.slot * 0.6;
                     x: (root.slot - self.width) / 2;
                     // 段与段之间留 1px 细缝
                     height: max(0px, self.h - (seg.base > 0 ? 1px : 0px));
-                    y: root.top-pad + plot.inner-h - seg.base * plot.inner-h * root.grow - self.h;
+                    y: root.top-pad + plot.inner-h - self.base * plot.inner-h * root.grow - self.h;
                     border-top-left-radius: seg.top ? Theme.radius-xs : 0px;
                     border-top-right-radius: seg.top ? Theme.radius-xs : 0px;
                     background: seg.other ? Theme.data-other : Theme.data-color(seg.app-id);
-                    animate height, y { duration: Theme.move-number; easing: Theme.ease; }
                 }
 
                 Tooltip {

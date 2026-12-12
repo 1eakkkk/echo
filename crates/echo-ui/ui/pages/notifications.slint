@@ -5,7 +5,7 @@
 import { Theme, Layout } from "../theme.slint";
 import { ScrollView, PageHeader, Card, Label, Dropdown, Switch, IconButton, Icons, Chip, BoboPose } from "../components.slint";
 import { CardFace } from "../card/card.slint";
-import { AppPicker, AppChoice, AppBadge } from "settings-parts.slint";
+import { AppPicker, AppBadge } from "settings-parts.slint";
 import { NotifRow, SubRow, ToastMock, NotifRecent, RecentRow } from "notifications-parts.slint";
 
 export { NotifRecent }
@@ -64,8 +64,6 @@ export global NotificationsData {
     in property <[string]> late-options;
     in property <[NotifLimit]> limits;
     in property <[string]> limit-options;
-    in property <[AppChoice]> candidates;
-    in property <string> candidates-empty: "没有找到应用";
 
     // ---- 仪式
     in property <bool> morning-on;
@@ -95,8 +93,6 @@ export global NotificationsData {
     callback select(key: string);
     callback set-switch(key: string, on: bool);
     callback set-option(key: string, index: int);
-    callback load-candidates();
-    callback search-candidates(text: string);
     callback add-limit(exe: string);
     callback remove-limit(exe: string);
     callback set-limit-minutes(exe: string, index: int);
@@ -292,10 +288,7 @@ component RemindersCard inherits Card {
                 color: Theme.text-2;
             }
             AppPicker {
-                items: NotificationsData.candidates;
-                empty-text: NotificationsData.candidates-empty;
-                opened => { NotificationsData.load-candidates(); }
-                search(text) => { NotificationsData.search-candidates(text); }
+                for-limits: true;
                 picked(exe) => { NotificationsData.add-limit(exe); }
             }
         }

@@ -21,9 +21,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
 
 use super::sync_model;
 use crate::app::AppCtx;
-use crate::{
-    AppWindow, BoboPose, HomeAppRow, HomeData, HomeTimelineSegment, HomeWeekDay, Page, Router,
-};
+use crate::{AppWindow, BoboPose, HomeAppRow, HomeData, HomeWeekDay, Page, Router};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 /// 点「启动」后等 daemon 建好管道再刷新
@@ -38,7 +36,7 @@ struct HomeState {
     /// 打开界面时发现后台没在运行，已经自动拉起过一次（只试一次，失败时仍显示「开始记录」按钮）
     auto_started: Cell<bool>,
     icons: RefCell<HashMap<i64, Image>>,
-    timeline: Rc<VecModel<HomeTimelineSegment>>,
+    timeline: RefCell<Vec<view::Segment>>,
     ticks: Rc<VecModel<slint::SharedString>>,
     apps: Rc<VecModel<HomeAppRow>>,
     week: Rc<VecModel<HomeWeekDay>>,
@@ -58,7 +56,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         busy: Cell::new(false),
         auto_started: Cell::new(false),
         icons: RefCell::new(HashMap::new()),
-        timeline: Rc::new(VecModel::default()),
+        timeline: RefCell::default(),
         ticks: Rc::new(VecModel::default()),
         apps: Rc::new(VecModel::default()),
         week: Rc::new(VecModel::default()),
@@ -67,7 +65,6 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
 
     let data = ui.global::<HomeData>();
-    data.set_timeline(ModelRc::from(state.timeline.clone()));
     data.set_timeline_ticks(ModelRc::from(state.ticks.clone()));
     data.set_top_apps(ModelRc::from(state.apps.clone()));
     data.set_week(ModelRc::from(state.week.clone()));
@@ -245,19 +242,16 @@ impl HomeState {
         d.set_click_hint(v.click_hint.into());
         d.set_mileage_hint(v.mileage_hint.into());
         d.set_week_caption(v.week_caption.into());
+        d.set_show_report(out.report.is_some());
+        if let Some(text) = out.report {
+            d.set_report_title("上周周报已生成".into());
+            d.set_report_text(text.into());
+        }
 
-        sync_model(
-            &self.timeline,
-            v.timeline
-                .into_iter()
-                .map(|s| HomeTimelineSegment {
-                    start: s.start,
-                    end: s.end,
-                    app_id: s.app_id as i32,
-                    tip: s.tip.into(),
-                })
-                .collect(),
-        );
+        if *self.timeline.borrow() != v.timeline {
+            d.set_timeline(super::timeline::model(&v.timeline));
+            self.timeline.replace(v.timeline);
+        }
         sync_model(&self.ticks, v.ticks.into_iter().map(Into::into).collect());
         let icons = self.icons.borrow();
         sync_model(

@@ -398,5 +398,102 @@ mod tests {
         router.invoke_go(Page::Notifications);
         assert!(advance(60) != scrolled, "再次进入页面时仍应有淡入过渡");
         assert!(advance(600) == scrolled, "返回通知页后滚动位置应保持不变");
+
+        verify_timeline_and_long_table(&ui, &window);
+    }
+
+    // Slint 的事件代理只能注册一次，复用上面的离屏窗口和紧凑布局。
+    fn verify_timeline_and_long_table(ui: &AppWindow, window: &MinimalSoftwareWindow) {
+        use crate::{HomeData, ScreenAppRow, ScreenData, TimelineSegment, TooltipState};
+        use slint::{Model, ModelRc, VecModel};
+
+        let advance = |ms| {
+            CLOCK_OFFSET_MS.fetch_add(ms, Ordering::Relaxed);
+            slint::platform::update_timers_and_animations();
+        };
+        let router = ui.global::<Router>();
+        ui.global::<Theme>().set_system_reduce_motion(true);
+        crate::pages::timeline::setup(ui);
+        let home = ui.global::<HomeData>();
+        home.set_has_data(true);
+        home.set_loading(false);
+        home.set_timeline(VecModel::from_slice(&[
+            TimelineSegment {
+                start: 0.0,
+                end: 0.4,
+                app_id: 1,
+                tip: "A".into(),
+            },
+            TimelineSegment {
+                start: 0.4,
+                end: 0.8,
+                app_id: 2,
+                tip: "B".into(),
+            },
+        ]));
+        router.invoke_go(Page::Home);
+        advance(1);
+        advance(600);
+        let color = ui.global::<Theme>().get_data().row_data(1).unwrap();
+        let find_color = |x: usize| {
+            let shot = ui.window().take_snapshot().unwrap();
+            shot.as_slice()
+                .chunks_exact(shot.width() as usize)
+                .enumerate()
+                .find_map(|(y, row)| {
+                    let p = row[x];
+                    (p.r == color.red() && p.g == color.green() && p.b == color.blue())
+                        .then_some(y as f32)
+                })
+        };
+        let y = find_color(250).expect("时间色带应按应用颜色绘制") + 5.;
+        let tip = ui.global::<TooltipState>();
+        for (x, text) in [(250., "A"), (600., "B"), (880., "")] {
+            window.dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(x, y),
+            });
+            advance(1);
+            advance(400);
+            assert_eq!(tip.get_shown(), !text.is_empty());
+            if !text.is_empty() {
+                assert_eq!(tip.get_text(), text);
+            }
+        }
+
+        let screen = ui.global::<ScreenData>();
+        screen.set_has_data(true);
+        screen.set_loading(false);
+        screen.set_apps(ModelRc::new(VecModel::from(
+            (0..300)
+                .map(|i| ScreenAppRow {
+                    app_id: 8 * i + 1,
+                    name: format!("Test {i}").into(),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>(),
+        )));
+        let opened = Rc::new(std::cell::Cell::new(0));
+        let selected = opened.clone();
+        screen.on_open_app(move |id| selected.set(id));
+        router.invoke_go(Page::Screen);
+        advance(1);
+        advance(600);
+        ui.window().take_snapshot().unwrap();
+        window.dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(480., 310.),
+            delta_x: 0.,
+            delta_y: -10000.,
+        });
+        advance(600);
+        let y = find_color(120).expect("快速滚动后应用行仍应显示") + 5.;
+        let position = LogicalPosition::new(120., y);
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert!(
+            opened.get() > 8 * 150,
+            "应打开滚动后可见的应用，实际为 {}",
+            opened.get()
+        );
     }
 }

@@ -145,7 +145,9 @@ fn run(open_page: Option<&str>) -> Result<(), slint::PlatformError> {
         Some(page) if protocol::page_for(page) != Page::Home => protocol::navigate(&ui, page),
         _ => ctx.page_shown(ui.global::<Router>().get_current()),
     }
-    slint::run_event_loop()?;
+    let result = slint::run_event_loop();
+    ctx.pipe.finish();
+    result?;
     echo_core::log_info!("界面退出");
     Ok(())
 }

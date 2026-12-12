@@ -58,7 +58,8 @@ export component ShortcutRow {
             alignment: center;
             horizontal-stretch: 1;
             ProgressBar {
-                value: root.shortcut.value * root.grow;
+                value: root.shortcut.value;
+                grow: root.grow;
             }
         }
 
@@ -120,13 +121,14 @@ export component HourBars {
                     // 柱宽 : 间距 ≈ 3 : 2
                     width: parent.width * 0.6;
                     x: (parent.width - self.width) / 2;
-                    height: hour.value <= 0 ? 0px
-                        : max(Theme.radius-xs, self.room * min(1, hour.value) * root.grow);
+                    property <float> fraction: min(1, hour.value);
+                    animate fraction { duration: Theme.move-number; easing: Theme.ease; }
+                    height: self.fraction <= 0 ? 0px
+                        : max(Theme.radius-xs, self.room * self.fraction * root.grow);
                     y: chart.height - self.height;
                     border-top-left-radius: Theme.radius-xs;
                     border-top-right-radius: Theme.radius-xs;
                     background: Theme.accent;
-                    animate height { duration: Theme.move-number; easing: Theme.ease; }
                 }
 
                 Tooltip {
