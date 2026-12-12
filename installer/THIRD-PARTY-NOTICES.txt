@@ -7,7 +7,6 @@ Echo includes the following third-party software and assets.
 【发布前待办】
 - HarmonyOS Sans：把华为官方下载包里的《HarmonyOS Sans 字体许可协议》原文贴到第 4 节。
 - Rust crate：用 cargo-about 或 cargo-license 核对完整依赖树（含间接依赖），补全第 5 节的清单。
-- Slint：确认已满足 Royalty-free 许可的署名要求（见第 1 节）。
 发布前删除本段。
 
 
@@ -17,15 +16,12 @@ Echo includes the following third-party software and assets.
 https://slint.dev
 Copyright (c) SixtyFPS GmbH <info@slint.dev>
 
-Echo 依据 Slint Royalty-free Desktop, Mobile, and Web Applications
-License（版本 2.0）使用 Slint。该许可允许在桌面应用中免费使用和分发 Slint，
-条件之一是提供对 Slint 的署名：在应用内显示 AboutSlint 组件，或在应用的
-公开网页 / 下载页面上展示 Slint 徽标及链接（具体条款以许可原文为准）。
-许可原文：https://slint.dev/terms-and-conditions#royalty-free
+Echo 依据 GNU General Public License 3.0（GPL-3.0-only）使用 Slint；
+Echo 自身同样以 GPL-3.0-only 许可发布，仓库根目录的 LICENSE 文件为许可原文。
 
-Slint is used under the Slint Royalty-free Desktop, Mobile, and Web
-Applications License 2.0. Slint is also available under GPL-3.0-only and
-a commercial license; Echo uses it under the Royalty-free license.
+Slint is used under the GNU General Public License 3.0 (GPL-3.0-only).
+Slint is also available under a royalty-free license and a commercial
+license; Echo uses it under the GPL.
 
 
 ------------------------------------------------------------------------

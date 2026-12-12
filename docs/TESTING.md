@@ -143,7 +143,7 @@
 **通用与关于**
 - [ ] 开机启动开关反映 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `Echo` 值；打开后值为带引号的同目录 `EchoDaemon.exe` 路径，关闭后值被删除。同目录没有 EchoDaemon.exe 时开关禁用并给出说明。
 - [ ] 「界面语言」显示「简体中文」。
-- [ ] 关于：波波、版本号（与 Cargo 版本一致）、开源致谢（Slint 署名含 slint.dev、Lucide、SQLite、HarmonyOS Sans、Rust crates）；页面上没有可点击的外部链接。
+- [ ] 关于：波波、版本号（与 Cargo 版本一致）、开源致谢（Slint、Lucide、SQLite、HarmonyOS Sans、Rust crates）；页面上没有可点击的外部链接。
 
 ## 屏幕使用（Echo.exe）
 

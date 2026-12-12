@@ -8,8 +8,8 @@ exclude = ["spikes", "tools"]
 version = "0.1.1"
 edition = "2024"
 rust-version = "1.94"
-license = "Proprietary"
-authors = ["Echo"]
+license = "GPL-3.0-only"
+authors = ["Mystic-Stars"]
 publish = false
 
 # 全部依赖在这里统一声明版本，各 crate 用 `xxx.workspace = true` 引用，不要再改这里的版本。
