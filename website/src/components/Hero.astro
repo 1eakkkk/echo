@@ -121,6 +121,8 @@ const h = t.hero;
   }
   .hero {
     isolation: isolate;
+    /* 回声细线可能超出视口，只裁横向，波波探头不受影响 */
+    overflow-x: clip;
   }
 
   .copy {

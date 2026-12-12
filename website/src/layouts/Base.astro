@@ -37,8 +37,7 @@ const there = `${site}${url(altPath ?? dicts[other].path)}`;
     <meta property="og:title" content={title ?? t.meta.title} />
     <meta property="og:description" content={description ?? t.meta.description} />
     <meta property="og:url" content={here} />
-    <meta property="og:image" content={`${site}${url("/og.png")}`} />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:card" content="summary" />
     <!-- 主题和强调色在首帧之前确定，避免闪烁 -->
     <script is:inline>
       (function () {
@@ -54,6 +53,7 @@ const there = `${site}${url(altPath ?? dicts[other].path)}`;
         d.dataset.accent = accent;
         // ?still：不加 js 类，入场动画全部跳过（用于无头截图检查）
         if (!/[?&]still\b/.test(location.search)) d.classList.add("js");
+        else d.style.scrollBehavior = "auto";
       })();
     </script>
   </head>

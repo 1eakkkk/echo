@@ -221,7 +221,7 @@ export const en: Dict = {
     storedUnit: "keystrokes",
     promises: [
       { icon: "keyboard", title: "Counts only", text: "No typed text, and no record of the order of your keystrokes." },
-      { icon: "monitor", title: "Fully local", text: "No network, no telemetry, no accounts, no cloud sync." },
+      { icon: "monitor", title: "Fully local", text: "Your data never leaves your PC. No telemetry, no accounts, no cloud sync." },
       { icon: "eye", title: "No window titles", text: "Echo knows the app, never which document or web page you had open." },
       { icon: "minus", title: "Exclude apps", text: "Pick apps that will never be recorded." },
       { icon: "pause", title: "Pause anytime", text: "Pause for 30 minutes, an hour or until tomorrow from the tray." },
@@ -240,7 +240,7 @@ export const en: Dict = {
     stats: [
       { value: "< 8", unit: "MB", label: "Background memory" },
       { value: "< 0.1", unit: "%", label: "Average CPU" },
-      { value: "0", unit: "", label: "Network requests" },
+      { value: "0", unit: "B", label: "Data uploaded" },
     ],
     stack: ["Rust", "Slint", "Win32", "SQLite"],
     note: "These are design targets. Measured numbers for the installed build will be published with the release.",
@@ -271,7 +271,7 @@ export const en: Dict = {
       },
       {
         q: "Does it connect to the internet?",
-        a: "No. There are no accounts, no telemetry and no cloud sync. Your data lives only in %LOCALAPPDATA%\\Echo on your PC.",
+        a: "Only to check for updates: once a day it asks GitHub whether a new version exists. Nothing is uploaded, and you can turn it off in Settings. There are no accounts, no telemetry and no cloud sync. Your data lives only in %LOCALAPPDATA%\\Echo on your PC.",
       },
       {
         q: "Is there a macOS or Linux version?",

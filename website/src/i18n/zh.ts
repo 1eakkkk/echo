@@ -220,7 +220,7 @@ export const zh = {
     storedUnit: "次按键",
     promises: [
       { icon: "keyboard", title: "只数次数", text: "不保存输入的文字，也不保存按键的先后顺序。" },
-      { icon: "monitor", title: "完全本地", text: "不联网，没有遥测，没有账号，没有云同步。" },
+      { icon: "monitor", title: "完全本地", text: "数据不出本机：没有遥测，没有账号，没有云同步。" },
       { icon: "eye", title: "不看窗口标题", text: "只认应用本身，不知道你打开的是哪个文档、哪个网页。" },
       { icon: "minus", title: "可以排除", text: "指定的应用从此不再被记录。" },
       { icon: "pause", title: "随时暂停", text: "托盘里一键暂停 30 分钟、1 小时或直到明天。" },
@@ -239,7 +239,7 @@ export const zh = {
     stats: [
       { value: "< 8", unit: "MB", label: "后台常驻内存" },
       { value: "< 0.1", unit: "%", label: "平均 CPU 占用" },
-      { value: "0", unit: "", label: "网络请求" },
+      { value: "0", unit: "B", label: "上传的数据" },
     ],
     stack: ["Rust", "Slint", "Win32", "SQLite"],
     note: "以上为设计目标；安装版的实测数据会随正式版本一起公布。",
@@ -270,7 +270,7 @@ export const zh = {
       },
       {
         q: "会联网吗？",
-        a: "不会。Echo 没有账号、没有遥测、没有云同步，数据只保存在本机的 %LOCALAPPDATA%\\Echo 里。",
+        a: "只用来检查更新：每天向 GitHub 查询一次有没有新版本，不上传任何数据，可以在设置里关闭。Echo 没有账号、没有遥测、没有云同步，数据只保存在本机的 %LOCALAPPDATA%\\Echo 里。",
       },
       {
         q: "支持 macOS 或 Linux 吗？",

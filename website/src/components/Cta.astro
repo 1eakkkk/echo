@@ -2,7 +2,7 @@
 import Icon from "./Icon.astro";
 import Bobo from "./Bobo.astro";
 import { dicts, type Lang } from "../i18n";
-import { DOWNLOAD, REPO, VERSION } from "../lib/site";
+import { DOWNLOAD, DOWNLOAD_SIZE, REPO, VERSION } from "../lib/site";
 
 interface Props {
   lang: Lang;
@@ -12,7 +12,7 @@ const t = dicts[lang];
 const c = t.cta;
 ---
 
-<section class="section cta" aria-labelledby="cta-title">
+<section class="section cta" id="get" aria-labelledby="cta-title">
   <div class="wrap">
     <div class="box reveal">
       <Bobo pose="celebrate" size={230} class="party" />
@@ -22,7 +22,7 @@ const c = t.cta;
         <a class="btn btn-primary btn-lg" href={DOWNLOAD} rel="noopener"><Icon name="download" />{c.download}</a>
         <a class="btn btn-lg" href={REPO} rel="noopener"><Icon name="github" />{c.github}</a>
       </div>
-      <p class="req num">v{VERSION} · {c.req}</p>
+      <p class="req num">v{VERSION}{DOWNLOAD_SIZE && ` · ${DOWNLOAD_SIZE}`} · {c.req}</p>
     </div>
   </div>
 </section>
