@@ -1,6 +1,7 @@
 //! 仪式卡片的内容：解析 `--card` 的参数，用 echo-core 的真实文案函数生成标题、正文和按钮。
 //! 独立小窗和通知管理页的预览共用这里。
 
+use echo_core::Db;
 use echo_core::achievements;
 use echo_core::config::Config;
 use echo_core::convert::format_duration;
@@ -11,7 +12,6 @@ use echo_core::reminder::card::CardKind;
 use echo_core::reminder::copy::Message;
 use echo_core::reminder::ritual::{self, MorningCard, WrapUpCard};
 use echo_core::stats;
-use rusqlite::Connection;
 use time::Date;
 
 use crate::BoboPose;
@@ -81,7 +81,7 @@ const MAX_LINES: usize = 3;
 
 pub fn build(
     args: &CardArgs,
-    conn: Option<&Connection>,
+    db: Option<&Db>,
     cfg: &Config,
     now: i64,
     tz: &dyn TimeZone,
@@ -89,13 +89,13 @@ pub fn build(
     let start = cfg.day_start();
     let today = daytime::logical_day(now, start, tz);
     let mut c = match args.kind {
-        CardKind::Morning => morning(args, conn, cfg, now, tz),
+        CardKind::Morning => morning(args, db, cfg, now, tz),
         CardKind::WrapUp => {
             let card = WrapUpCard {
                 day: args.day.unwrap_or(today),
             };
-            let msg = conn
-                .and_then(|c| ritual::wrap_up_message(c, &card, cfg, tz).ok())
+            let msg = db
+                .and_then(|d| ritual::wrap_up_message(d.conn(), &card, cfg, tz).ok())
                 .unwrap_or_else(|| Message {
                     title: "今日回响".into(),
                     body: "今天辛苦了，早点休息".into(),
@@ -157,7 +157,7 @@ fn from_message(msg: Message, illustration: &'static str, page: &str) -> CardCon
 
 fn morning(
     args: &CardArgs,
-    conn: Option<&Connection>,
+    db: Option<&Db>,
     cfg: &Config,
     now: i64,
     tz: &dyn TimeZone,
@@ -166,8 +166,8 @@ fn morning(
     let day = args
         .day
         .unwrap_or_else(|| daytime::logical_day(now, start, tz));
-    let days_together = conn
-        .and_then(|c| stats::days_together(c, now, start, tz).ok())
+    let days_together = db
+        .and_then(|d| stats::days_together(d.conn(), now, start, tz).ok())
         .unwrap_or(1);
     // 周报入口单独做成文字按钮，所以这里不传 weekly_report
     let card = MorningCard {
@@ -176,8 +176,8 @@ fn morning(
         weekly_report: None,
         recap: args.recap,
     };
-    let mut msg = conn
-        .and_then(|c| ritual::morning_message(c, &card, now, cfg, tz).ok())
+    let mut msg = db
+        .and_then(|d| ritual::morning_message(d.conn(), &card, now, cfg, tz).ok())
         .unwrap_or_else(|| Message {
             title: echo_core::convert::lines::greeting(now, tz).to_string(),
             body: echo_core::convert::lines::days_together_line(days_together),
@@ -186,7 +186,7 @@ fn morning(
         });
     // 昨天已经收工（没有补回顾）时，用一句话回顾昨天
     if args.recap.is_none()
-        && let Some(line) = conn.and_then(|c| yesterday_line(c, day, cfg, tz))
+        && let Some(line) = db.and_then(|d| yesterday_line(d, day, cfg, tz))
     {
         msg.body = format!("{}\n{line}", msg.body);
     }
@@ -197,7 +197,7 @@ fn morning(
     }
     // 节日当天换上节日插画和文案
     if cfg.rituals.holidays
-        && let Some(f) = festival_today(conn, day, cfg, tz)
+        && let Some(f) = festival_today(db, day, cfg, tz)
     {
         c.illustration = f.illustration;
         let seed = u64::from(day.ordinal());
@@ -206,15 +206,15 @@ fn morning(
     c
 }
 
-fn yesterday_line(conn: &Connection, day: Date, cfg: &Config, tz: &dyn TimeZone) -> Option<String> {
+fn yesterday_line(db: &Db, day: Date, cfg: &Config, tz: &dyn TimeZone) -> Option<String> {
     let y = daytime::prev_day(day);
     let range = TimeRange::from(daytime::day_range(y, cfg.day_start(), tz));
-    let secs = stats::screen_secs(conn, range).ok()?;
+    let secs = stats::screen_secs(db.conn(), range).ok()?;
     (secs >= 60).then(|| format!("昨天我们一起度过了 {}", format_duration(secs)))
 }
 
 fn festival_today(
-    conn: Option<&Connection>,
+    db: Option<&Db>,
     day: Date,
     cfg: &Config,
     tz: &dyn TimeZone,
@@ -224,16 +224,9 @@ fn festival_today(
         .birthday
         .as_deref()
         .and_then(festival::parse_birthday);
-    let installed = conn.and_then(|c| {
-        c.query_row(
-            "SELECT value FROM meta WHERE key = 'installed_at'",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .ok()
-        .and_then(|v| v.parse::<i64>().ok())
-        .map(|ts| daytime::local_date(ts, tz))
-    });
+    let installed = db
+        .and_then(|d| d.installed_at().ok().flatten())
+        .map(|ts| daytime::local_date(ts, tz));
     festival::festival_for(day, birthday, installed)
 }
 
@@ -268,7 +261,13 @@ mod tests {
     #[test]
     fn parse_card_args() {
         let a = CardArgs::parse(&args(&[
-            "morning", "--day", "2026-12-14", "--weekly", "2026-12-07", "--bogus", "x",
+            "morning",
+            "--day",
+            "2026-12-14",
+            "--weekly",
+            "2026-12-07",
+            "--bogus",
+            "x",
         ]))
         .unwrap();
         assert_eq!(a.kind, CardKind::Morning);
@@ -303,7 +302,7 @@ mod tests {
         let cfg = Config::default();
         let mut a = CardArgs::new(CardKind::Morning);
         a.weekly = daytime::parse_day_key("2026-12-07");
-        let c = build(&a, Some(db.conn()), &cfg, 1_765_000_000, &SystemTz);
+        let c = build(&a, Some(&db), &cfg, 1_765_000_000, &SystemTz);
         assert!(c.body.contains("第"));
         assert_eq!(c.link_page, "report/weekly");
     }

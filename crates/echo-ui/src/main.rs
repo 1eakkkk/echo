@@ -6,10 +6,12 @@
 #![windows_subsystem = "windows"]
 
 mod app;
+mod card;
 mod fonts;
 mod ipc_client;
 mod pages;
 mod placement;
+mod protocol;
 mod single_instance;
 mod theme;
 mod ui_state;
@@ -30,21 +32,50 @@ fn main() {
         std::process::exit(code);
     }
 
+    // 仪式卡片小窗：独立进程，用自己的 Mutex（同一时刻只有一张卡片），不占主窗口的单实例锁
+    if let Some(code) = card::run_if_requested() {
+        std::process::exit(code);
+    }
+
     if let Ok(dir) = echo_core::paths::logs_dir() {
         echo_core::log::init(&dir, "ui");
     }
 
+    // echo:// 协议激活（Toast 按钮）：snooze 转发给 daemon 后直接退出；open/<page> 跳到对应页
+    let uri = protocol::from_args();
+    let open_page = match uri {
+        Some(echo_core::ipc::uri::EchoUri::Open { ref page }) if protocol::valid_page(page) => {
+            Some(page.clone())
+        }
+        Some(ref u) => {
+            if let Some(req) = u.to_request() {
+                let pipe = echo_core::ipc::pipe_name_for_current_user();
+                if let Err(e) = ipc_client::request(&pipe, &req, ipc_client::DEFAULT_TIMEOUT) {
+                    echo_core::log_warn!("转发 {} 失败：{e}", u.to_uri());
+                }
+                return;
+            }
+            None
+        }
+        None => None,
+    };
+
     let Some(_instance) = single_instance::acquire() else {
+        if let Some(p) = open_page.as_deref()
+            && !protocol::forward_open(p)
+        {
+            echo_core::log_warn!("转发页面跳转失败");
+        }
         single_instance::activate_existing();
         return;
     };
 
-    if let Err(e) = run() {
+    if let Err(e) = run(open_page.as_deref()) {
         echo_core::log_error!("界面启动失败：{e}");
     }
 }
 
-fn run() -> Result<(), slint::PlatformError> {
+fn run(open_page: Option<&str>) -> Result<(), slint::PlatformError> {
     let ctx = app::AppCtx::load();
     let state_path = ui_state::path();
     let saved = state_path
@@ -90,9 +121,13 @@ fn run() -> Result<(), slint::PlatformError> {
         });
     }
 
+    protocol::install_receiver(&ui);
     ui.show()?;
-    // 首页在启动时就是当前页
-    ctx.page_shown(ui.global::<Router>().get_current());
+    // 由 echo://open/<page> 启动时先跳到那一页；否则首页就是当前页
+    match open_page {
+        Some(page) if protocol::page_for(page) != Page::Home => protocol::navigate(&ui, page),
+        _ => ctx.page_shown(ui.global::<Router>().get_current()),
+    }
     slint::run_event_loop()?;
     echo_core::log_info!("界面退出");
     Ok(())

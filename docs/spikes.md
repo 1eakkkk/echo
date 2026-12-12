@@ -134,3 +134,23 @@ Echo.exe --render-report <week|month|year> <期间> <out.png> [--dark] [--accent
 - 软件渲染器限制的应对：卡片不用阴影、不用圆角裁剪，层次只靠 surface / surface-2 底色和 1px 描边。
 
 **待用户验证**：开发代理按约定不运行 Echo.exe，PNG 实际效果（字体、颜色、波波和 SVG 图标的清晰度）见 `docs/TESTING.md`「报告」一节。
+
+## S6 仪式卡片小窗（`Echo.exe --card`）
+
+### 做法（`crates/echo-ui/src/card/win.rs`）
+
+- **圆角和阴影用 DWM，不用透明窗口自绘**。winit 照常创建带 `WS_CAPTION` 的窗口，CBT 钩子按类名 `Echo.UI.Card` 在创建时子类化，`WM_NCCALCSIZE` 返回 0 把非客户区全部去掉：DWM 照常画阴影，Win11 再设 `DWMWCP_ROUND` 得到系统圆角，`DWMWA_BORDER_COLOR` 设成 `Theme.border`。
+  - 不选透明窗口：软件渲染回退时（softbuffer）不支持 alpha，会出现黑边；阴影留出的透明边距还会挡住桌面点击。
+  - 代价：Win11 的 DWM 圆角半径固定约 8px（不是设计稿的 16）；Win10 是直角 + 系统阴影。
+- 不抢焦点、不进任务栏：`with_active(false)`、`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`、`WM_MOUSEACTIVATE → MA_NOACTIVATE`、所有位置变化都加 `SWP_NOACTIVATE`；置顶用 Slint `always-on-top` + `HWND_TOPMOST`。
+- 位置：主显示器工作区右下角，边距 20 逻辑像素，按 `GetDpiForMonitor` 换算；尺寸 / 位置在 `WM_WINDOWPOSCHANGING` 里强制（winit 按带标题栏的样式算出的外框尺寸不对）。
+- 动画：`WS_EX_LAYERED` + `SetLayeredWindowAttributes(LWA_ALPHA)` 淡入 250ms、同时上移 16px（系统关闭动画效果时不位移），8 秒后淡出 200ms 并退出；悬停（`WM_MOUSEMOVE` + `TME_LEAVE`）时暂停计时。
+- 单张卡片：命名 Mutex `Local\Echo.UI.Card`，已有卡片时新进程直接退出；不占主窗口的 `Local\Echo.UI`。
+- 点卡片 / 按钮打开主窗口：`AllowSetForegroundWindow(ASFW_ANY)` 后启动 `Echo.exe echo://open/<page>`；已有主窗口时由新进程用 `WM_COPYDATA`（`dwData = "ECOP"`，≤ 64 字节的 `[a-z0-9/_-]` 页面名）转发给它（`src/protocol.rs`）。
+
+### 人工验证清单
+
+- [ ] 100% / 150% / 200% DPI 主显示器：卡片 360×420 逻辑像素，贴右下角工作区（任务栏在底部 / 右侧 / 自动隐藏都试）。
+- [ ] Win11 圆角 + 阴影 + 细边框；Win10 有阴影；软件渲染（`SLINT_BACKEND=winit-software`）下内容正常。
+- [ ] 出现时不抢焦点（正在打字的窗口不失去焦点），任务栏和 Alt+Tab 里没有它；点击按钮也不激活。
+- [ ] 淡入上移顺滑；悬停时不自动收起，移开后继续计时；GL 下分层窗口的透明度正常（无黑框、无闪烁）。
