@@ -26,6 +26,47 @@ use crate::window::wide;
 /// 界面发请求的默认超时：足够本机管道往返，又不会让人感觉到卡。
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(200);
 
+/// 在读取所有汇总项期间持有快照，防止后台将刚取出的增量又写入数据库。
+pub fn live_snapshot<'a>(
+    db: Option<&'a echo_core::Db>,
+    pipe: &str,
+) -> (
+    Option<impl Drop + 'a>,
+    bool,
+    Option<echo_core::ipc::LiveDelta>,
+) {
+    let fetch = || match request(pipe, &Request::GetLiveDelta, DEFAULT_TIMEOUT) {
+        Ok(Response::LiveDelta(d)) => (true, Some(d)),
+        Ok(_) => (true, None),
+        Err(_) => (false, None),
+    };
+    let Some(db) = db else {
+        let (running, delta) = fetch();
+        return (None, running, delta);
+    };
+    match db.snapshot_with(fetch) {
+        Ok((tx, pair)) => {
+            let (running, mut delta) = pair.unwrap_or((true, None));
+            if let Some(d) = &mut delta {
+                // 设置页可能刚把某应用加入排除名单，旧增量不能重新显示它。
+                let mut allowed = std::collections::HashMap::new();
+                let mut visible = |id| {
+                    *allowed.entry(id).or_insert_with(|| {
+                        db.app(id).ok().flatten().is_some_and(|app| !app.excluded)
+                    })
+                };
+                d.focus.retain(|f| visible(f.app_id));
+                d.input.retain(|m| visible(m.app_id));
+            }
+            (Some(tx), running, delta)
+        }
+        Err(e) => {
+            echo_core::log_warn!("读取统计快照失败：{e}");
+            (None, false, None)
+        }
+    }
+}
+
 struct Handle(HANDLE);
 
 impl Handle {

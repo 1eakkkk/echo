@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use echo_core::daytime::{self, DayStart, SystemTz};
-use echo_core::ipc::{LiveDelta, Request, Response};
+use echo_core::ipc::LiveDelta;
 use echo_core::model::{AppId, FocusSpan, TimeRange};
 use echo_core::{Db, stats};
 
@@ -38,7 +38,6 @@ pub struct Output {
 pub struct Worker {
     db: Option<Db>,
     names: HashMap<AppId, String>,
-    excluded: HashSet<AppId>,
     first_seen: HashMap<AppId, i64>,
     earliest: Option<i64>,
     icons_sent: HashSet<AppId>,
@@ -51,24 +50,15 @@ pub fn now_unix() -> i64 {
 }
 
 /// 把 daemon 还没落盘的区间并进来（裁剪到 `range`，跳过已经在库里的同一段）。
-pub fn merge_live(
-    spans: &mut Vec<FocusSpan>,
-    delta: &LiveDelta,
-    range: TimeRange,
-    excluded: &HashSet<AppId>,
-) {
-    let before = spans.len();
+pub fn merge_live(spans: &mut Vec<FocusSpan>, delta: &LiveDelta, range: TimeRange) {
+    // 写库会延长相邻的同一应用区间，起点相等不足以判断重复。
+    let stored_end = spans.iter().map(|f| f.end_ts).max().unwrap_or(range.start);
     for f in &delta.focus {
-        if excluded.contains(&f.app_id) {
-            continue;
-        }
         let Some((s, e)) = range.clip(f.start_ts, f.end_ts) else {
             continue;
         };
-        let dup = spans[..before]
-            .iter()
-            .any(|x| x.app_id == f.app_id && x.start_ts == s);
-        if !dup && e > s {
+        let s = s.max(stored_end);
+        if e > s {
             spans.push(FocusSpan {
                 app_id: f.app_id,
                 start_ts: s,
@@ -102,19 +92,9 @@ impl Worker {
         let today = daytime::logical_day(now, start, &tz);
         let current = p.contains(today);
 
-        // 只有当前期间才可能有未落盘的数据
-        let delta = if current {
-            match ipc_client::request(
-                &job.pipe_name,
-                &Request::GetLiveDelta,
-                ipc_client::DEFAULT_TIMEOUT,
-            ) {
-                Ok(Response::LiveDelta(d)) => Some(d),
-                _ => None,
-            }
-        } else {
-            None
-        };
+        // 增量可能跨过换日点，历史期间也要裁剪后合并。
+        let db = self.db();
+        let (snapshot, _, delta) = ipc_client::live_snapshot(db, &job.pipe_name);
         let now = delta.as_ref().map_or(now, |d| d.now.max(now));
 
         let range = TimeRange::from(daytime::days_range(p.first, p.last, start, &tz));
@@ -135,19 +115,25 @@ impl Worker {
             stats::period::day_ranges(f, l, start, &tz)
         });
 
-        let queried = self.query(range, prev_range, detail_days.as_deref(), p.mode);
-        if let Some((s, ps, ds)) = queried {
+        let queried =
+            db.and_then(|db| Self::query(db, range, prev_range, detail_days.as_deref(), p.mode));
+        drop(snapshot);
+        if queried.is_none() {
+            self.db = None;
+        }
+        if let Some((s, ps, ds, earliest)) = queried {
+            self.earliest = earliest;
             spans = s;
             prev_secs = ps;
             detail_spans = ds;
         }
         if let Some(d) = &delta {
-            merge_live(&mut spans, d, range, &self.excluded);
+            merge_live(&mut spans, d, range);
             prev_secs += d.focus_secs_in(prev_range);
             if let (Some(ds), Some(days)) = (detail_spans.as_mut(), detail_days.as_deref())
                 && let (Some(a), Some(b)) = (days.first(), days.last())
             {
-                merge_live(ds, d, TimeRange::new(a.1.start, b.1.end), &self.excluded);
+                merge_live(ds, d, TimeRange::new(a.1.start, b.1.end));
             }
         }
 
@@ -197,13 +183,13 @@ impl Worker {
     /// 期间内的区间、对比期间的秒数、（日视图打开详情时）所在那一周的区间。
     #[allow(clippy::type_complexity, reason = "只在这里用一次")]
     fn query(
-        &mut self,
+        db: &Db,
         range: TimeRange,
         prev_range: TimeRange,
         detail_days: Option<&[(time::Date, TimeRange)]>,
         mode: super::period::Mode,
-    ) -> Option<(Vec<FocusSpan>, i64, Option<Vec<FocusSpan>>)> {
-        let conn = self.db()?.conn();
+    ) -> Option<(Vec<FocusSpan>, i64, Option<Vec<FocusSpan>>, Option<i64>)> {
+        let conn = db.conn();
         let result = (|| -> echo_core::db::Result<_> {
             let spans = stats::focus_spans(conn, range)?;
             let prev = stats::screen_secs(conn, prev_range)?;
@@ -222,13 +208,9 @@ impl Worker {
             Ok((spans, prev, week, earliest))
         })();
         match result {
-            Ok((spans, prev, week, earliest)) => {
-                self.earliest = earliest;
-                Some((spans, prev, week))
-            }
+            Ok(rows) => Some(rows),
             Err(e) => {
                 echo_core::log_warn!("屏幕使用：查询失败：{e}");
-                self.db = None;
                 None
             }
         }
@@ -243,7 +225,6 @@ impl Worker {
         match db.apps() {
             Ok(apps) => {
                 self.names = apps.iter().map(|a| (a.id, a.label().to_string())).collect();
-                self.excluded = apps.iter().filter(|a| a.excluded).map(|a| a.id).collect();
                 self.first_seen = apps.iter().map(|a| (a.id, a.first_seen)).collect();
             }
             Err(e) => echo_core::log_warn!("屏幕使用：读取应用列表失败：{e}"),
@@ -275,5 +256,26 @@ impl Worker {
             .collect();
         self.icons_sent.extend(out.iter().map(|(id, _)| *id));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merged_row_does_not_duplicate_the_live_tail() {
+        let span = |start_ts, end_ts| FocusSpan {
+            app_id: 1,
+            start_ts,
+            end_ts,
+        };
+        let mut rows = vec![span(0, 120)];
+        let delta = LiveDelta {
+            focus: vec![span(60, 135)],
+            ..Default::default()
+        };
+        merge_live(&mut rows, &delta, TimeRange::new(0, 200));
+        assert_eq!(rows, vec![span(0, 120), span(120, 135)]);
     }
 }

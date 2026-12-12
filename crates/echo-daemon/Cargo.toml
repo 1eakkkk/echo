@@ -15,9 +15,9 @@ path = "src/main.rs"
 
 [dependencies]
 echo-core.workspace = true
-windows-sys.workspace = true
-# 只用于 WinRT Toast（UI_Notifications / Data_Xml_Dom）和 RoInitialize
-windows = { workspace = true, features = ["Win32_System_WinRT"] }
+windows-sys = { workspace = true, features = ["Win32_Storage_Packaging_Appx"] }
+# WinRT 通知和媒体播放状态
+windows = { workspace = true, features = ["Win32_System_WinRT", "Media_Control"] }
 
 [build-dependencies]
 # 把 exe 图标、托盘图标和版本信息编译进资源（调用 Windows SDK 的 rc.exe）

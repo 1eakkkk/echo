@@ -135,7 +135,7 @@ fn pose(tod: TimeOfDay) -> BoboPose {
 }
 
 /// 主窗口可见且没有最小化。
-fn window_visible() -> bool {
+pub(super) fn window_visible() -> bool {
     match crate::window::hwnd() {
         // SAFETY: 只读窗口状态，句柄失效时返回 0
         Some(hwnd) => unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 },

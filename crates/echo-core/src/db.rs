@@ -19,7 +19,7 @@ pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// 同一应用的两个前台区间间隔不超过这么多秒就合并成一个。
 /// daemon 每次落盘会在 now 处切开进行中的区间，下一次落盘接着写，靠这个合并回去。
-pub const FOCUS_MERGE_GAP_SECS: i64 = 2;
+pub const FOCUS_MERGE_GAP_SECS: i64 = 0;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -186,6 +186,30 @@ impl Db {
 
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// 将外部读数和同一时刻的 SQLite 视图配对。先记下本连接的数据版本，
+    /// 再取后台增量、固定读事务。期间其他连接写过就重试，持续繁忙时只读库。
+    /// 返回的事务在调用方完成所有汇总前必须保持存活。
+    pub fn snapshot_with<T>(
+        &self,
+        mut fetch: impl FnMut() -> T,
+    ) -> Result<(Transaction<'_>, Option<T>)> {
+        let version = || {
+            self.conn
+                .query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
+        };
+        for _ in 0..2 {
+            let before = version()?;
+            let value = fetch();
+            let tx = self.conn.unchecked_transaction()?;
+            // BEGIN DEFERRED 本身不会固定 WAL 快照。
+            tx.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |_| Ok(()))?;
+            if before == version()? {
+                return Ok((tx, Some(value)));
+            }
+        }
+        Ok((self.conn.unchecked_transaction()?, None))
     }
 
     /// `meta.schema_version`，空库（还没有 meta 表）返回 0。
@@ -540,6 +564,51 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_retries_flush_race_and_pins_all_queries() {
+        let path = std::env::temp_dir().join(format!(
+            "echo-snapshot-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut writer = Db::open(&path).unwrap();
+        let id = app(&writer, "a.exe");
+        let batch = |s, e| FlushBatch {
+            focus: vec![FocusSpan {
+                app_id: id,
+                start_ts: s,
+                end_ts: e,
+            }],
+            ..Default::default()
+        };
+        writer.write_batch(&batch(0, 60)).unwrap();
+        let reader = Db::open_readonly(&path).unwrap();
+        let mut reads = 0;
+        let (snapshot, delta) = reader
+            .snapshot_with(|| {
+                reads += 1;
+                if reads == 1 {
+                    writer.write_batch(&batch(60, 120)).unwrap();
+                    60
+                } else {
+                    0
+                }
+            })
+            .unwrap();
+        assert_eq!(reads, 2);
+        assert_eq!(delta, Some(0));
+        writer.write_batch(&batch(120, 150)).unwrap();
+        assert_eq!(focus_rows(&reader), vec![(id, 0, 120)]);
+        drop(snapshot);
+        assert_eq!(focus_rows(&reader), vec![(id, 0, 150)]);
+        drop(reader);
+        drop(writer);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn migrate_creates_schema_and_is_idempotent() {
         let db = Db::open_in_memory().unwrap();
         assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
@@ -618,7 +687,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        // 第三批：a 321–400（与上一个 a 相邻，合并）、a 500–510（间隔太大，不合并）、空区间忽略
+        // 第三批：a 321–400（中间有 1 秒空白，不得填补）、a 500–510（间隔太大，不合并）、空区间忽略
         db.write_batch(&FlushBatch {
             focus: vec![span(a, 321, 400), span(a, 500, 510), span(b, 600, 600)],
             ..Default::default()
@@ -626,7 +695,13 @@ mod tests {
         .unwrap();
         assert_eq!(
             focus_rows(&db),
-            vec![(a, 100, 220), (b, 220, 300), (a, 301, 400), (a, 500, 510)]
+            vec![
+                (a, 100, 220),
+                (b, 220, 300),
+                (a, 301, 320),
+                (a, 321, 400),
+                (a, 500, 510)
+            ]
         );
     }
 

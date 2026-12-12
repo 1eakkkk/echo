@@ -9,11 +9,15 @@ use echo_core::model::{AppId, SysEventKind, TimeRange};
 use echo_core::reminder::ritual::SessionEvent;
 use echo_core::{Db, stats};
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::System::Power::RegisterSuspendResumeNotification;
+use windows_sys::Win32::System::Power::{
+    HPOWERNOTIFY, RegisterPowerSettingNotification, RegisterSuspendResumeNotification,
+    UnregisterPowerSettingNotification, UnregisterSuspendResumeNotification,
+};
 use windows_sys::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+use windows_sys::Win32::System::SystemServices::GUID_SESSION_DISPLAY_STATUS;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DEVICE_NOTIFY_WINDOW_HANDLE, GetForegroundWindow, KillTimer, SetCoalescableTimer,
 };
@@ -33,7 +37,7 @@ pub const TIMER_TICK: usize = 1;
 pub const TIMER_UWP: usize = 2;
 const TICK_MS: u32 = 5_000;
 const FLUSH_SECS: i64 = 60;
-/// 两次 tick 间隔超过这么多秒，说明系统挂起过（例如现代待机没有发 PBT_APMSUSPEND）
+/// 消息循环静默超过这么多秒，说明系统挂起过（例如现代待机没有发 PBT_APMSUSPEND）
 const GAP_SECS: i64 = 60;
 const MAX_PENDING: usize = 200_000;
 const META_BOOT: &str = "daemon.boot_ts";
@@ -58,10 +62,13 @@ pub struct Daemon {
     pub started_at: i64,
     pub last_flush: Option<i64>,
     last_flush_try: i64,
-    last_tick: i64,
+    last_observed: i64,
+    display_notify: HPOWERNOTIFY,
+    suspend_notify: HPOWERNOTIFY,
     last_minute: i64,
     pub paused_until: Option<i64>,
     pub last_fg: HWND,
+    pub media_source: Option<idle::Source>,
     pub uwp_retries: u32,
     pub quitting: bool,
 }
@@ -87,10 +94,13 @@ impl Daemon {
             started_at: now,
             last_flush: None,
             last_flush_try: now,
-            last_tick: now,
+            last_observed: now,
+            display_notify: 0,
+            suspend_notify: 0,
             last_minute: now / 60,
             paused_until: None,
             last_fg: std::ptr::null_mut(),
+            media_source: None,
             uwp_retries: 0,
             quitting: false,
         }
@@ -108,7 +118,16 @@ impl Daemon {
         }
         unsafe {
             WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
-            RegisterSuspendResumeNotification(hwnd, DEVICE_NOTIFY_WINDOW_HANDLE);
+            self.suspend_notify =
+                RegisterSuspendResumeNotification(hwnd, DEVICE_NOTIFY_WINDOW_HANDLE);
+            self.display_notify = RegisterPowerSettingNotification(
+                hwnd,
+                &GUID_SESSION_DISPLAY_STATUS,
+                DEVICE_NOTIFY_WINDOW_HANDLE,
+            );
+            if self.display_notify == 0 {
+                echo_core::log_warn!("无法监听显示器电源状态，将依靠锁屏和空闲检测");
+            }
             SetCoalescableTimer(hwnd, TIMER_TICK, TICK_MS, None, 1_000);
         }
         self.pipe = PipeServer::start(&echo_core::ipc::pipe_name_for_current_user());
@@ -145,12 +164,10 @@ impl Daemon {
 
         // Toast / 提醒状态要在第一次落盘（会评估成就）之前就绪；WinRT 出错只记日志
         self.toaster = Toaster::init();
+        idle::init_media();
         self.scheduler = Scheduler::load(&self.db);
 
-        let fg = unsafe { GetForegroundWindow() };
-        if !fg.is_null() {
-            self.on_foreground(fg);
-        }
+        self.sync_foreground();
         self.flush(now, now);
         self.refresh_tray(now);
 
@@ -172,14 +189,30 @@ impl Daemon {
         !(6..23).contains(&h)
     }
 
-    /// 落盘时进行中的区间切到哪里：有输入时切到最后一次输入；看视频等「无输入但在场」时切到现在。
-    /// 没切到的部分留在内存，之后要么继续延长，要么在判定离开时正好结束在最后一次输入。
+    /// 已确认的在场时间可落盘，其后的区间留在内存等待下一次输入或离开判定。
     pub fn commit_point(&self, now: i64) -> i64 {
-        let last = idle::last_input_ts(now);
-        if now - last <= 2 || idle::idle_exempt() {
-            now
-        } else {
-            last
+        if !self.rec.is_recording() || self.rec.is_away() {
+            return now;
+        }
+        self.rec.cut_at(idle::last_input_ts(now), now)
+    }
+
+    fn watching(&self) -> bool {
+        self.rec.current_app().is_some()
+            && self
+                .media_source
+                .as_ref()
+                .is_some_and(|source| idle::idle_exempt(self.last_fg, source))
+    }
+
+    /// 必须早于前台、键鼠、管道和定时器消息执行，否则唤醒后的首次切窗会先结算睡眠时间。
+    pub fn before_event(&mut self, now: i64) {
+        let last = std::mem::replace(&mut self.last_observed, now);
+        if now - last > GAP_SECS && self.rec.is_recording() {
+            echo_core::log_info!("检测到 {} 秒的挂起，按睡眠处理", now - last);
+            self.rec.interrupt(last, now);
+            self.input.reset();
+            self.sync_foreground();
         }
     }
 
@@ -282,35 +315,30 @@ impl Daemon {
 
     pub fn tick(&mut self) {
         let now = now_unix();
-        if now - self.last_tick > GAP_SECS && !self.rec.is_sleeping() {
-            echo_core::log_info!("检测到 {} 秒的挂起，按睡眠处理", now - self.last_tick);
-            self.rec.set_sleeping(true, self.last_tick);
-            self.input.reset();
-            self.rec.set_sleeping(false, now);
-        }
-        self.last_tick = now;
 
         if self.paused_until.is_some_and(|u| now >= u) {
             self.resume(now);
         }
         let fg = unsafe { GetForegroundWindow() };
-        if !fg.is_null() && fg != self.last_fg {
+        if self.rec.is_recording() && fg != self.last_fg {
             self.on_foreground(fg);
         }
 
         if self.rec.is_recording() {
             let last = idle::last_input_ts(now);
-            match self.rec.away_since() {
-                Some(since) if last > since => {
-                    self.rec.activity(now);
+            let elapsed = now - last;
+            let threshold = self.config.record.idle_secs() as i64;
+            if self.rec.is_away() {
+                // 输入时刻换算成整秒可能抖动一秒，不能只比较离开起点。
+                if elapsed < threshold && self.rec.away_since().is_some_and(|since| last > since) {
+                    self.rec.note_input(last, threshold);
                 }
-                Some(_) => {}
-                None => {
-                    let idle_secs = self.config.record.idle_secs() as i64;
-                    if now - last >= idle_secs && !idle::idle_exempt() {
-                        self.rec.go_away(last, now);
-                    }
-                }
+            } else if elapsed > 2 && self.watching() {
+                self.rec.confirm(now);
+            } else if elapsed >= threshold {
+                self.rec.go_away(last, now);
+            } else {
+                self.rec.note_input(last, threshold);
             }
         }
         self.input.reconcile_keys();
@@ -343,6 +371,12 @@ impl Daemon {
             KillTimer(self.hwnd, TIMER_TICK);
             KillTimer(self.hwnd, TIMER_UWP);
             WTSUnRegisterSessionNotification(self.hwnd);
+            if self.display_notify != 0 {
+                UnregisterPowerSettingNotification(self.display_notify);
+            }
+            if self.suspend_notify != 0 {
+                UnregisterSuspendResumeNotification(self.suspend_notify);
+            }
         }
         self.hook = None;
         echo_core::log_info!("daemon 退出（{kind:?}）");

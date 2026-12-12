@@ -55,7 +55,13 @@ pub struct InputTracker {
 }
 
 impl InputTracker {
-    pub fn on_wm_input(&mut self, lparam: LPARAM, rec: &mut Recorder, tz: &dyn TimeZone) {
+    pub fn on_wm_input(
+        &mut self,
+        lparam: LPARAM,
+        rec: &mut Recorder,
+        tz: &dyn TimeZone,
+        idle_secs: i64,
+    ) {
         let mut raw: RAWINPUT = unsafe { std::mem::zeroed() };
         let mut size = size_of::<RAWINPUT>() as u32;
         let n = unsafe {
@@ -71,9 +77,10 @@ impl InputTracker {
             return;
         }
         let now = crate::win::now_unix();
-        if rec.is_recording() && rec.is_away() {
-            rec.activity(now);
+        if !rec.is_recording() {
+            return;
         }
+        rec.note_input(now, idle_secs);
         match raw.header.dwType {
             RIM_TYPEKEYBOARD => self.on_key(unsafe { raw.data.keyboard }, rec, now, tz),
             RIM_TYPEMOUSE => self.on_mouse(unsafe { raw.data.mouse }, rec, now),

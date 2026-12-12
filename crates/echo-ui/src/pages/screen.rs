@@ -31,7 +31,7 @@ use time::Date;
 
 use self::period::{Mode, Period};
 use crate::app::AppCtx;
-use crate::{AppWindow, Page, ScreenAppRow, ScreenData, ScreenDetail};
+use crate::{AppWindow, Page, Router, ScreenAppRow, ScreenData, ScreenDetail};
 
 mod convert;
 
@@ -44,6 +44,9 @@ struct ScreenState {
     tx: RefCell<Option<mpsc::Sender<data::Job>>>,
     seq: Cell<u64>,
     period: Cell<Period>,
+    last_day: Cell<Date>,
+    timer: slint::Timer,
+    busy: Cell<bool>,
     detail: Cell<Option<AppId>>,
     show_all: Cell<bool>,
     rows: RefCell<Vec<view::AppRow>>,
@@ -63,6 +66,9 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         tx: RefCell::new(None),
         seq: Cell::new(0),
         period: Cell::new(Period::containing(Mode::Week, today(ctx))),
+        last_day: Cell::new(today(ctx)),
+        timer: slint::Timer::default(),
+        busy: Cell::new(false),
         detail: Cell::new(None),
         show_all: Cell::new(false),
         rows: RefCell::new(Vec::new()),
@@ -124,9 +130,28 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         if page == Page::Screen
             && let Some(s) = w.upgrade()
         {
+            s.follow_today();
             s.refresh();
         }
     });
+
+    let w = Rc::downgrade(&state);
+    state.timer.start(
+        slint::TimerMode::Repeated,
+        std::time::Duration::from_secs(5),
+        move || {
+            if let Some(s) = w.upgrade()
+                && !s.busy.get()
+                && let Some(ui) = s.ui.upgrade()
+                && ui.global::<Router>().get_current() == Page::Screen
+                && super::home::window_visible()
+                && s.period.get().contains(s.last_day.get())
+            {
+                s.follow_today();
+                s.refresh();
+            }
+        },
+    );
 }
 
 fn today(ctx: &AppCtx) -> Date {
@@ -134,6 +159,17 @@ fn today(ctx: &AppCtx) -> Date {
 }
 
 impl ScreenState {
+    /// 查看当前期间时自动跨日、周、月，翻看历史时保留选择。
+    fn follow_today(&self) {
+        let t = today(&self.ctx);
+        let old = self.last_day.replace(t);
+        let p = self.period.get();
+        if t != old && p.contains(old) {
+            self.period.set(Period::containing(p.mode, t));
+        }
+        self.sync_header();
+    }
+
     /// 切换日 / 周 / 月时的锚点：当前期间包含今天就用今天，否则用期间第一天。
     fn anchor_for_mode(&self) -> Date {
         let p = self.period.get();
@@ -180,7 +216,9 @@ impl ScreenState {
         };
         let mut tx = self.tx.borrow_mut();
         let sender = tx.get_or_insert_with(spawn_worker);
+        self.busy.set(true);
         if sender.send(job).is_err() {
+            self.busy.set(false);
             // 后台线程意外退出：下次重新起一个
             *tx = None;
         }
@@ -247,6 +285,7 @@ impl ScreenState {
         }
         let Some(ui) = self.ui.upgrade() else { return };
         let d = ui.global::<ScreenData>();
+        self.busy.set(false);
         *self.heat_days.borrow_mut() = out.view.heat_days.clone();
         *self.rows.borrow_mut() = out.view.apps.clone();
         convert::apply_view(&d, &out.view);

@@ -20,17 +20,62 @@ use crate::win::{now_unix, sibling_exe};
 const UWP_RETRY_MS: u32 = 700;
 const UWP_MAX_RETRIES: u32 = 3;
 
+/// 仅解析本会话的显示器状态。0 关闭，1 开启，2 调暗。
+///
+/// # Safety
+/// 非空 lp 必须是 PBT_POWERSETTINGCHANGE 消息中仍有效的 POWERBROADCAST_SETTING 指针。
+pub unsafe fn display_off(lp: isize) -> Option<bool> {
+    use windows_sys::Win32::System::{
+        Power::POWERBROADCAST_SETTING, SystemServices::GUID_SESSION_DISPLAY_STATUS,
+    };
+    let p = lp as *const POWERBROADCAST_SETTING;
+    if p.is_null() {
+        return None;
+    }
+    let id = unsafe { (*p).PowerSetting };
+    let want = GUID_SESSION_DISPLAY_STATUS;
+    if (id.data1, id.data2, id.data3, id.data4) != (want.data1, want.data2, want.data3, want.data4)
+        || unsafe { (*p).DataLength } != 4
+    {
+        return None;
+    }
+    let state = unsafe { std::ptr::addr_of!((*p).Data).cast::<u32>().read_unaligned() };
+    match state {
+        0 => Some(true),
+        1 | 2 => Some(false),
+        _ => None,
+    }
+}
+
 impl Daemon {
     // ------------------------------------------------------------ 前台
 
+    pub fn sync_foreground(&mut self) {
+        self.on_foreground(unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
+        });
+    }
+
     pub fn on_foreground(&mut self, hwnd: HWND) {
+        self.media_source = None;
+        if !self.rec.is_recording() {
+            self.stop_uwp_retry();
+            return;
+        }
         let now = now_unix();
         self.last_fg = hwnd;
+        if hwnd.is_null() {
+            self.stop_uwp_retry();
+            self.rec.set_foreground(None, now);
+            return;
+        }
         match foreground::resolve(hwnd, self.own_pid) {
             Target::Own => {}
-            Target::App(path) => {
+            Target::App(path, pid) => {
                 self.stop_uwp_retry();
-                self.set_app_path(&path, now);
+                if self.set_app_path(&path, now) {
+                    self.media_source = Some(crate::idle::Source::new(pid, file_name(&path)));
+                }
             }
             Target::PendingUwp(host) => {
                 if self.uwp_retries < UWP_MAX_RETRIES {
@@ -64,12 +109,12 @@ impl Daemon {
         }
     }
 
-    fn set_app_path(&mut self, path: &str, now: i64) {
+    fn set_app_path(&mut self, path: &str, now: i64) -> bool {
         let name = file_name(path);
         // 锁屏界面不算使用某个应用
         if self.config.record.is_excluded(name) || name.eq_ignore_ascii_case("LockApp.exe") {
             self.rec.set_foreground(None, now);
-            return;
+            return false;
         }
         let key = path.to_lowercase();
         let id = match self.apps.get(&key) {
@@ -88,6 +133,7 @@ impl Daemon {
             }
         };
         self.rec.set_foreground(id, now);
+        id.is_some()
     }
 
     // ------------------------------------------------------------ 会话 / 电源
@@ -108,11 +154,23 @@ impl Daemon {
                 self.rec.push_event(SysEventKind::Unlock, now);
                 self.input.reset();
                 self.rec.set_locked(false, now);
-                self.last_fg = std::ptr::null_mut(); // 下次 tick 重新确认前台
+                self.sync_foreground();
                 self.on_ritual_event(SessionEvent::Unlock);
                 self.run_reminders(now);
             }
             _ => {}
+        }
+    }
+
+    pub fn on_display(&mut self, off: bool) {
+        let now = now_unix();
+        let cut = if off { self.commit_point(now) } else { now };
+        self.rec.set_display_off(off, cut);
+        if off {
+            self.input.reset();
+            self.flush(now, now);
+        } else {
+            self.sync_foreground();
         }
     }
 
@@ -130,7 +188,7 @@ impl Daemon {
                 self.rec.push_event(SysEventKind::Wake, now);
                 self.input.reset();
                 self.rec.set_sleeping(false, now);
-                self.last_fg = std::ptr::null_mut();
+                self.sync_foreground();
                 // 唤醒后多半停在锁屏界面：那就等解锁时再判定早安，免得卡片藏在锁屏后面
                 if !self.rec.is_locked() {
                     self.on_ritual_event(SessionEvent::Wake);
@@ -164,7 +222,7 @@ impl Daemon {
         self.paused_until = None;
         let _ = self.db.meta_set(META_PAUSE, "");
         self.rec.set_paused(false, now);
-        self.last_fg = std::ptr::null_mut();
+        self.sync_foreground();
         self.refresh_tray(now);
         echo_core::log_info!("恢复记录");
     }
@@ -173,11 +231,7 @@ impl Daemon {
         self.config = Config::load_or_default(&self.config_path);
         self.rec.set_day_start(self.config.day_start());
         self.scheduler.on_config(&self.config);
-        self.last_fg = std::ptr::null_mut(); // 排除列表可能变了，重新判断当前前台
-        let fg = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-        if !fg.is_null() {
-            self.on_foreground(fg);
-        }
+        self.sync_foreground();
         echo_core::log_info!("已重新读取配置");
     }
 
@@ -190,11 +244,7 @@ impl Daemon {
         // 提醒状态也随数据一起清零（暂停期间可能又写回了旧状态，所以不从库里读）
         self.scheduler = crate::scheduler::Scheduler::default();
         let _ = self.scheduler.state.save(self.db.conn());
-        self.last_fg = std::ptr::null_mut();
-        let fg = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-        if !fg.is_null() {
-            self.on_foreground(fg);
-        }
+        self.sync_foreground();
         self.refresh_tray(now);
         echo_core::log_info!("数据已重置，清空内存缓存");
     }
@@ -318,5 +368,38 @@ pub fn open_echo() {
     unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     if let Err(e) = std::process::Command::new(&exe).spawn() {
         echo_core::log_warn!("启动 Echo.exe 失败：{e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::SystemServices::GUID_SESSION_DISPLAY_STATUS;
+    use windows_sys::core::GUID;
+
+    #[test]
+    fn display_events_validate_id_length_and_dim_state() {
+        #[repr(C)]
+        struct Setting {
+            id: GUID,
+            len: u32,
+            data: u32,
+        }
+        let parse = |s: &Setting| unsafe { display_off(std::ptr::from_ref(s) as isize) };
+        let mut setting = Setting {
+            id: GUID_SESSION_DISPLAY_STATUS,
+            len: 4,
+            data: 0,
+        };
+        assert_eq!(parse(&setting), Some(true));
+        for state in [1, 2] {
+            setting.data = state;
+            assert_eq!(parse(&setting), Some(false));
+        }
+        setting.len = 1;
+        assert_eq!(parse(&setting), None);
+        setting.len = 4;
+        setting.id = GUID::default();
+        assert_eq!(parse(&setting), None);
     }
 }

@@ -203,9 +203,10 @@ impl Daemon {
             .as_ref()
             .map(|c| c.rows.clone())
             .unwrap_or_default();
-        // 内存里还没落盘的前台区间
+        // 额度通知发出后无法撤回。只计已确认在场的部分，跳过仍可回退的空闲尾段。
+        let cut = self.commit_point(now);
         for f in self.rec.live_delta(now).focus {
-            let secs = range.overlap(f.start_ts, f.end_ts);
+            let secs = range.overlap(f.start_ts, f.end_ts.min(cut));
             if secs <= 0 {
                 continue;
             }

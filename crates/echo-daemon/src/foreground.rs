@@ -63,8 +63,8 @@ unsafe extern "system" fn on_event(
 pub enum Target {
     /// 我们自己的窗口（托盘菜单），忽略
     Own,
-    /// 前台进程的 exe 路径
-    App(String),
+    /// 前台进程的 exe 路径和进程 ID。UWP 用真正的应用进程匹配媒体会话。
+    App(String, u32),
     /// UWP 外壳 `ApplicationFrameHost.exe` 里还没找到真正的 CoreWindow 进程（附带外壳路径作兜底）
     PendingUwp(String),
     /// 取不到（窗口已关闭、权限不足等）
@@ -84,10 +84,10 @@ pub fn resolve(hwnd: HWND, own_pid: u32) -> Target {
         return Target::Unknown;
     };
     if !file_name(&path).eq_ignore_ascii_case("ApplicationFrameHost.exe") {
-        return Target::App(path);
+        return Target::App(path, pid);
     }
-    match uwp_child_pid(hwnd, pid).and_then(process_path) {
-        Some(real) => Target::App(real),
+    match uwp_child_pid(hwnd, pid).and_then(|child| process_path(child).map(|path| (path, child))) {
+        Some((real, child)) => Target::App(real, child),
         None => Target::PendingUwp(path),
     }
 }

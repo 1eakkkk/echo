@@ -63,7 +63,9 @@ thread_local! {
 fn with_daemon<R>(f: impl FnOnce(&mut Daemon) -> R) -> Option<R> {
     DAEMON.with(|c| {
         let mut g = c.try_borrow_mut().ok()?;
-        g.as_mut().map(f)
+        let d = g.as_mut()?;
+        d.before_event(win::now_unix());
+        Some(f(d))
     })
 }
 
@@ -198,7 +200,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_INPUT => {
             with_daemon(|d| {
                 let Daemon { input, rec, tz, .. } = d;
-                input.on_wm_input(lp, rec, tz);
+                input.on_wm_input(lp, rec, tz, i64::from(d.config.record.idle_secs()));
             });
         }
         foreground::WM_APP_FOREGROUND => {
@@ -222,7 +224,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return 0;
         }
         WM_POWERBROADCAST => {
-            with_daemon(|d| d.on_power(wp as u32));
+            if wp as u32 == windows_sys::Win32::UI::WindowsAndMessaging::PBT_POWERSETTINGCHANGE {
+                // SAFETY: 此消息的 lParam 由 Windows 提供，仅在回调期间读取。
+                if let Some(off) = unsafe { events::display_off(lp) } {
+                    with_daemon(|d| d.on_display(off));
+                }
+            } else {
+                with_daemon(|d| d.on_power(wp as u32));
+            }
             return TRUE as LRESULT;
         }
         WM_QUERYENDSESSION => {

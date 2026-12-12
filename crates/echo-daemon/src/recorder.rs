@@ -1,6 +1,6 @@
 //! 记录状态机（纯逻辑，可单元测试）：前台区间、活跃 / 离开区间、待落盘数据。
 //!
-//! 「是否记录」= 没暂停 && 没锁屏 && 没睡眠；「活跃」= 记录中 && 没离开。
+//! 「是否记录」= 没暂停 && 没锁屏 && 没睡眠 && 屏幕开启；「活跃」= 记录中 && 没离开。
 //! 只有活跃时才有前台区间，也只有这时才累加键鼠计数。排除的应用由调用方传 `None`。
 
 use echo_core::daytime::{DayStart, TimeZone};
@@ -13,6 +13,10 @@ use crate::counts::{Button, Counts};
 
 pub struct Recorder {
     pending: FlushBatch,
+    // 自动切换窗口也会结束区间。最后一次确认在场之后的部分必须能整体撤销。
+    tentative: Vec<FocusSpan>,
+    confirmed: i64,
+    display_off: bool,
     counts: Counts,
     paused: bool,
     locked: bool,
@@ -34,6 +38,9 @@ impl Recorder {
         pending.sys_events.reserve(8);
         Recorder {
             pending,
+            tentative: Vec::new(),
+            confirmed: i64::MIN,
+            display_off: false,
             counts: Counts::new(day_start),
             paused: false,
             locked: false,
@@ -46,7 +53,7 @@ impl Recorder {
     }
 
     pub fn is_recording(&self) -> bool {
-        !self.paused && !self.locked && !self.sleeping
+        !self.paused && !self.locked && !self.sleeping && !self.display_off
     }
 
     pub fn is_away(&self) -> bool {
@@ -73,15 +80,64 @@ impl Recorder {
         self.focus.map(|f| f.0)
     }
 
-    /// 打开着的区间里最晚的起点（离开时间不能早于它，否则会和已落盘的部分重叠）。
-    fn open_since(&self) -> Option<i64> {
-        match (self.presence_start, self.focus.map(|f| f.1)) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (a, b) => a.or(b),
+    pub fn interrupt(&mut self, last: i64, now: i64) {
+        self.set_sleeping(true, last);
+        self.set_sleeping(false, now);
+    }
+
+    pub fn set_display_off(&mut self, off: bool, t: i64) {
+        self.display_off = off;
+        self.after_mode_change(t);
+    }
+
+    /// 键鼠操作或前台播放证实用户在场。旧的系统输入时间不能抹掉已经确认的播放时间。
+    pub fn confirm(&mut self, at: i64) {
+        if self.is_recording() && !self.is_away() {
+            self.confirmed = self.confirmed.max(at);
         }
     }
 
+    /// 阈值刚到、下一次定时器尚未运行就收到输入时，也要先结算上一段离开。
+    pub fn note_input(&mut self, now: i64, idle_secs: i64) {
+        if !self.is_recording() {
+            return;
+        }
+        if let Some(start) = self.presence_start {
+            let previous = self.confirmed.max(start);
+            if now - previous >= idle_secs {
+                self.go_away(previous, now);
+            }
+        }
+        self.activity(now);
+        self.confirm(now);
+    }
+
+    pub fn cut_at(&self, last_input: i64, now: i64) -> i64 {
+        last_input
+            .max(self.confirmed)
+            .max(self.presence_start.unwrap_or(i64::MIN))
+            .min(now)
+    }
+
+    /// 把可确认的前缀交给事务。定时保存保留尾部，离开或中断时丢弃尾部。
+    fn settle(&mut self, cut: i64, discard_tail: bool) {
+        self.tentative.retain_mut(|span| {
+            let end = span.end_ts.min(cut);
+            if end > span.start_ts {
+                self.pending.focus.push(FocusSpan {
+                    end_ts: end,
+                    ..*span
+                });
+                span.start_ts = end;
+            }
+            !discard_tail && span.end_ts > span.start_ts
+        });
+    }
+
     pub fn set_foreground(&mut self, app: Option<AppId>, now: i64) {
+        if !self.is_recording() {
+            return;
+        }
         self.fg_app = app;
         self.reconcile(now);
     }
@@ -103,7 +159,10 @@ impl Recorder {
 
     fn after_mode_change(&mut self, t: i64) {
         if !self.is_recording() {
+            self.fg_app = None;
             self.close_away(t);
+            self.settle(t, true);
+            self.confirmed = i64::MIN;
         }
         self.reconcile(t);
     }
@@ -113,8 +172,8 @@ impl Recorder {
         if !self.is_recording() || self.is_away() {
             return false;
         }
-        let lo = self.open_since().unwrap_or(i64::MIN).min(now);
-        let at = last_input.clamp(lo, now);
+        let at = self.cut_at(last_input, now);
+        self.settle(at, true);
         self.away_since = Some(at);
         self.reconcile(at);
         true
@@ -146,7 +205,15 @@ impl Recorder {
         let want = if active { self.fg_app } else { None };
         if self.current_app() != want {
             if let Some((app, s)) = self.focus.take() {
-                self.push_focus(app, s, t);
+                if active && t > s {
+                    self.tentative.push(FocusSpan {
+                        app_id: app,
+                        start_ts: s,
+                        end_ts: t,
+                    });
+                } else {
+                    self.push_focus(app, s, t);
+                }
             }
             self.focus = want.map(|a| (a, t));
         }
@@ -178,6 +245,8 @@ impl Recorder {
 
     /// 落盘前：把打开着的区间在 `cut` 处切开（已结束的部分进待落盘），所有计数桶也推进去。
     pub fn prepare_flush(&mut self, cut: i64, now: i64) {
+        let cut = self.cut_at(cut, now);
+        self.settle(cut, false);
         if let Some((app, s)) = self.focus {
             let c = cut.min(now).max(s);
             if c > s {
@@ -250,6 +319,8 @@ impl Recorder {
     pub fn reset_data(&mut self, now: i64) {
         self.pending.clear();
         self.counts.reset();
+        self.tentative.clear();
+        self.confirmed = i64::MIN;
         self.focus = None;
         self.fg_app = None;
         if self.presence_start.is_some() {
@@ -267,6 +338,7 @@ impl Recorder {
             .focus
             .iter()
             .map(|f| f.app_id)
+            .chain(self.tentative.iter().map(|f| f.app_id))
             .chain(p.input.iter().map(|m| m.app_id))
             .chain(self.counts.app_id())
             .chain(self.focus.map(|f| f.0))
@@ -284,6 +356,7 @@ impl Recorder {
             Some(n) => {
                 p.focus
                     .iter_mut()
+                    .chain(self.tentative.iter_mut())
                     .filter(|f| f.app_id == old)
                     .for_each(|f| f.app_id = n);
                 p.input
@@ -292,6 +365,7 @@ impl Recorder {
                     .for_each(|m| m.app_id = n);
             }
             None => {
+                self.tentative.retain(|f| f.app_id != old);
                 p.focus.retain(|f| f.app_id != old);
                 p.input.retain(|m| m.app_id != old);
             }
@@ -319,6 +393,7 @@ impl Recorder {
             key_hours: p.key_hours.clone(),
             shortcuts: p.shortcuts.clone(),
         };
+        d.focus.extend_from_slice(&self.tentative);
         if let Some((app_id, s)) = self.focus
             && now > s
         {

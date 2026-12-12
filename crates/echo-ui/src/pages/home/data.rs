@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use echo_core::convert::lines::{self, DailyContext, TimeOfDay};
 use echo_core::daytime::{self, DayStart, SystemTz, TimeZone};
-use echo_core::ipc::{LiveDelta, Request, Response};
+use echo_core::ipc::LiveDelta;
 use echo_core::model::{AppId, DaySummary, DayTotal, TimeRange};
 use echo_core::{Db, stats};
 
@@ -90,20 +90,16 @@ impl Worker {
         let tz = SystemTz;
         let start = job.day_start;
 
-        // 先问 daemon（≤ 200ms），再查库：这样增量和库里的数据之间不会漏掉一次落盘
-        let (daemon_running, delta) = match ipc_client::request(
-            &job.pipe_name,
-            &Request::GetLiveDelta,
-            ipc_client::DEFAULT_TIMEOUT,
-        ) {
-            Ok(Response::LiveDelta(d)) => (true, Some(d)),
-            Ok(_) => (true, None),
-            Err(_) => (false, None),
-        };
+        let db = self.db();
+        let (snapshot, daemon_running, delta) = ipc_client::live_snapshot(db, &job.pipe_name);
         let now = delta
             .as_ref()
             .map_or_else(now_unix, |d| d.now.max(now_unix()));
-        let queried = self.query(now, start, &tz, delta.as_ref());
+        let queried = db.and_then(|db| Self::query(db, now, start, &tz, delta.as_ref()));
+        drop(snapshot);
+        if queried.is_none() {
+            self.db = None;
+        }
         let (mut summary, yesterday, days_together) = match queried {
             Some(q) => q,
             None => (empty_summary(now, start, &tz), None, 1),
@@ -137,13 +133,13 @@ impl Worker {
 
     /// 查库：今日汇总、昨天同一时间的时长、相处天数。数据库不可用时返回 `None`。
     fn query(
-        &mut self,
+        db: &Db,
         now: i64,
         start: DayStart,
         tz: &dyn TimeZone,
         delta: Option<&LiveDelta>,
     ) -> Option<(DaySummary, Option<i64>, i64)> {
-        let conn = self.db()?.conn();
+        let conn = db.conn();
         let today = daytime::logical_day(now, start, tz);
         let result = (|| -> echo_core::db::Result<_> {
             let summary = stats::day_summary(conn, today, start, tz)?;
@@ -166,8 +162,6 @@ impl Worker {
             Ok(r) => Some(r),
             Err(e) => {
                 echo_core::log_warn!("主页：查询失败：{e}");
-                // 下次重新打开（数据库可能被替换或损坏后恢复）
-                self.db = None;
                 None
             }
         }

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use echo_core::daytime::{self, DayStart, SystemTz, TimeZone};
-use echo_core::ipc::{LiveDelta, Request, Response};
+use echo_core::ipc::LiveDelta;
 use echo_core::model::TimeRange;
 use echo_core::stats::{self, KeyboardSummary, MouseSummary};
 use echo_core::{Db, stats::keyboard::to_heat};
@@ -132,22 +132,15 @@ impl Worker {
         let tz = SystemTz;
         let start = job.day_start;
 
-        // 先问 daemon（≤ 200ms），再查库：这样增量和库里的数据之间不会漏掉一次落盘
-        let delta = match ipc_client::request(
-            &job.pipe_name,
-            &Request::GetLiveDelta,
-            ipc_client::DEFAULT_TIMEOUT,
-        ) {
-            Ok(Response::LiveDelta(d)) => Some(d),
-            _ => None,
-        };
+        let db = self.db();
+        let (_snapshot, _, delta) = ipc_client::live_snapshot(db, &job.pipe_name);
         let now = delta
             .as_ref()
             .map_or_else(now_unix, |d| d.now.max(now_unix()));
         let today = daytime::logical_day(now, start, &tz);
         let (first, last) = period_days(job.period, today);
 
-        let queried = self.db().and_then(|db| {
+        let queried = db.and_then(|db| {
             stats::keyboard_summary(db.conn(), first, last, start, &tz)
                 .map_err(|e| echo_core::log_warn!("键盘统计：查询失败：{e}"))
                 .ok()

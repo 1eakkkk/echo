@@ -94,9 +94,13 @@ fn lock_and_pause_stop_everything() {
     r.set_foreground(Some(2), 320);
     r.add_key(0x41, None, 330, &TZ);
     r.set_locked(false, 400);
+    assert_eq!(r.current_app(), None);
+    r.set_foreground(Some(2), 400);
     r.set_paused(true, 450);
     r.add_key(0x41, None, 460, &TZ);
     r.set_paused(false, 500);
+    assert_eq!(r.current_app(), None);
+    r.set_foreground(Some(2), 500);
     r.prepare_flush(520, 520);
     let p = r.pending();
     assert_eq!(
@@ -223,4 +227,123 @@ fn remap_app_rewrites_or_drops_ids() {
     assert_eq!(r.pending().focus, vec![focus(9, t0 + 10, t0 + 20)]);
     assert!(r.pending().input.iter().all(|m| m.app_id == 9));
     assert_eq!(r.pending().input.len(), 1);
+}
+
+#[test]
+fn idle_undoes_automatic_switches_even_across_flushes() {
+    let mut r = rec();
+    r.set_foreground(Some(1), 0);
+    r.note_input(60, 300);
+    r.set_foreground(Some(2), 97);
+    r.prepare_flush(60, 120);
+    assert_eq!(r.pending().focus, vec![focus(1, 0, 60)]);
+    r.clear_pending();
+    r.set_foreground(None, 140);
+    r.set_foreground(Some(3), 240);
+    r.prepare_flush(60, 300);
+    assert!(r.pending().focus.is_empty());
+    assert_eq!(
+        r.live_delta(300).focus,
+        vec![focus(1, 60, 97), focus(2, 97, 140), focus(3, 240, 300)]
+    );
+    r.go_away(60, 360);
+    assert_eq!(r.away_since(), Some(60));
+    assert!(r.live_delta(360).focus.is_empty());
+    r.note_input(450, 300);
+    r.prepare_flush(460, 460);
+    assert_eq!(r.pending().focus, vec![focus(3, 450, 460)]);
+}
+
+#[test]
+fn short_break_confirms_all_apps_once_and_ignores_excluded_time() {
+    let mut r = rec();
+    r.set_foreground(Some(1), 0);
+    r.note_input(60, 300);
+    r.set_foreground(None, 105);
+    r.set_foreground(Some(2), 135);
+    r.prepare_flush(60, 150);
+    r.clear_pending();
+    r.note_input(200, 300);
+    r.prepare_flush(200, 210);
+    assert_eq!(
+        r.pending().focus,
+        vec![focus(1, 60, 105), focus(2, 135, 200)]
+    );
+    r.clear_pending();
+    assert_eq!(r.live_delta(220).focus, vec![focus(2, 200, 220)]);
+}
+
+#[test]
+fn first_input_after_threshold_cannot_resurrect_an_idle_period() {
+    let mut r = rec();
+    r.set_foreground(Some(1), 0);
+    r.note_input(10, 300);
+    r.note_input(312, 300);
+    assert_eq!(
+        r.live_delta(320).focus,
+        vec![focus(1, 0, 10), focus(1, 312, 320)]
+    );
+    assert!(
+        r.pending()
+            .presence
+            .contains(&presence(PresenceState::Away, 10, 312))
+    );
+}
+
+#[test]
+fn missing_suspend_is_cut_before_first_foreground_change_or_input() {
+    let mut r = rec();
+    r.set_foreground(Some(1), 0);
+    r.interrupt(60, 3660);
+    assert_eq!(r.current_app(), None);
+    r.set_foreground(Some(2), 3660);
+    r.note_input(3660, 300);
+    r.prepare_flush(3670, 3670);
+    assert_eq!(
+        r.pending().focus,
+        vec![focus(1, 0, 60), focus(2, 3660, 3670)]
+    );
+}
+
+#[test]
+fn display_lock_and_pause_must_all_clear_before_counting() {
+    let mut r = rec();
+    r.set_foreground(Some(1), 0);
+    r.set_display_off(true, 30);
+    r.set_locked(true, 60);
+    r.set_paused(true, 70);
+    r.set_display_off(false, 80);
+    r.set_locked(false, 90);
+    r.set_foreground(Some(2), 100);
+    r.add_key(65, None, 105, &TZ);
+    r.set_paused(false, 110);
+    assert_eq!(r.current_app(), None);
+    r.set_foreground(Some(3), 120);
+    r.prepare_flush(150, 150);
+    assert_eq!(r.pending().focus, vec![focus(1, 0, 30), focus(3, 120, 150)]);
+    assert!(r.pending().input.is_empty());
+}
+
+#[test]
+fn playback_confirmation_survives_automatic_pause_and_old_input() {
+    let mut r = rec();
+    r.set_foreground(Some(1), 0);
+    r.note_input(10, 300);
+    r.confirm(900);
+    r.set_foreground(Some(2), 902);
+    r.go_away(10, 905);
+    assert_eq!(r.pending().focus, vec![focus(1, 0, 900)]);
+    assert_eq!(r.away_since(), Some(900));
+}
+
+#[test]
+fn same_app_windows_and_simultaneous_switches_never_double_count() {
+    let mut r = rec();
+    r.set_foreground(Some(1), 0);
+    r.set_foreground(Some(1), 20);
+    r.set_foreground(Some(2), 40);
+    r.set_foreground(Some(3), 40);
+    r.set_foreground(Some(3), 50);
+    r.prepare_flush(60, 60);
+    assert_eq!(r.pending().focus, vec![focus(1, 0, 40), focus(3, 40, 60)]);
 }
