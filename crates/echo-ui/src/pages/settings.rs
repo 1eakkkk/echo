@@ -48,6 +48,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     data.set_version(env!("CARGO_PKG_VERSION").into());
     load_from_config(ui, ctx);
     refresh_autostart(ui);
+    crate::update::page::setup(ui, ctx);
 
     setup_developer(ui, ctx, &state);
     setup_appearance(ui, ctx);

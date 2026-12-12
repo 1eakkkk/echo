@@ -208,4 +208,5 @@ CREATE TABLE meta        (key TEXT PRIMARY KEY, value TEXT);  -- schema 版本�
 其他系统集成：
 
 - **单实例**：用命名 Mutex。
-- **更新**：当前手动覆盖安装。联网检查更新留到 v1.0 之后另行评估，若引入，需先同步隐私说明、提供关闭选项且不上传用户记录。
+- **更新**：唯一的联网功能，可在「设置 → 通用 → 自动更新」关闭。daemon 开机 10 分钟后、之后每 6 小时启动一次 `Echo.exe --update-check`（不开窗口），它按 `update.json` 节流到约一天一次，用 WinHTTP 请求 GitHub `releases/latest`（`echo_core::update`）。发现新版本、允许自动安装、主窗口没打开、且是安装版时：下载 `Echo-Setup-<版本>.exe` 到 `%TEMP%\Echo-update`，按 GitHub 资源的 `digest` 校验 SHA-256，再以 `/VERYSILENT` 运行；同一版本只自动尝试一次。设置页「关于」可手动检查并「立即更新」（`/SILENT /relaunch=1`，装完重新打开界面）。不上传任何记录。
+- **发版**：推送 `v*` 标签触发 `.github/workflows/release.yml`：校验标签与 `Cargo.toml` 版本一致 → release 构建 → Inno Setup 打包 → 创建 Release（安装包 + `SHA256SUMS.txt`）→ 重新部署官网。版本号用 `scripts/release.ps1 <版本>` 修改并打标签。

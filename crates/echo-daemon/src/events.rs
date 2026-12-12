@@ -283,6 +283,8 @@ impl Daemon {
             tray::CMD_RESUME => self.resume(now_unix()),
             tray::CMD_QUIT => {
                 self.shutdown(SysEventKind::DaemonStop);
+                // 「退出 Echo」：界面和仪式卡片也一起关掉
+                close_ui_windows();
                 return true;
             }
             _ => {}
@@ -313,6 +315,7 @@ impl Daemon {
             }
             Request::Quit => {
                 self.shutdown(SysEventKind::DaemonStop);
+                close_ui_windows();
                 (Response::Ok, true)
             }
             Request::Snooze { kind, minutes } => {
@@ -361,6 +364,57 @@ impl Daemon {
 }
 
 /// 启动同目录的 Echo.exe（已在运行时它自己会激活已有窗口）。
+/// 关闭同一安装目录下 Echo.exe 的主窗口和卡片窗口（发 WM_CLOSE，界面进程会正常保存并退出）。
+pub fn close_ui_windows() {
+    use windows_sys::Win32::Foundation::{LPARAM, TRUE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+    };
+
+    const CLASSES: [&str; 2] = ["Echo.UI.Main", "Echo.UI.Card"];
+
+    unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: lp 是下面传入的 &String，EnumWindows 返回前一直有效
+        let ui_exe = unsafe { &*(lp as *const String) };
+        let mut buf = [0u16; 64];
+        // SAFETY: buf 长度如实传入
+        let n = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        let class = String::from_utf16_lossy(&buf[..n.max(0) as usize]);
+        if CLASSES.contains(&class.as_str()) {
+            let mut pid = 0u32;
+            // SAFETY: hwnd 来自 EnumWindows
+            unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+            // 只关同一目录下的 Echo.exe（开发版和安装版互不影响）
+            if appinfo::process_path(pid).is_some_and(|p| p.eq_ignore_ascii_case(ui_exe)) {
+                // SAFETY: 异步投递，不等待对方
+                unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+            }
+        }
+        TRUE
+    }
+
+    let Some(exe) = sibling_exe("Echo.exe") else {
+        return;
+    };
+    let exe = exe.to_string_lossy().into_owned();
+    // SAFETY: 回调只在 EnumWindows 期间使用 exe 的引用
+    unsafe { EnumWindows(Some(each), (&raw const exe) as LPARAM) };
+}
+
+/// 后台检查更新：启动 `Echo.exe --update-check`（它自己按 update.json 节流、决定是否安装）。
+pub fn spawn_update_check() {
+    let Some(exe) = sibling_exe("Echo.exe").filter(|p| p.exists()) else {
+        return;
+    };
+    match std::process::Command::new(&exe)
+        .arg("--update-check")
+        .spawn()
+    {
+        Ok(_) => echo_core::log_info!("已启动后台检查更新"),
+        Err(e) => echo_core::log_warn!("启动检查更新失败：{e}"),
+    }
+}
+
 pub fn open_echo() {
     let Some(exe) = sibling_exe("Echo.exe") else {
         return;

@@ -35,6 +35,8 @@ struct HomeState {
     tx: RefCell<Option<mpsc::Sender<data::Job>>>,
     /// 有一次刷新还没回来时不再发新的
     busy: Cell<bool>,
+    /// 打开界面时发现后台没在运行，已经自动拉起过一次（只试一次，失败时仍显示「开始记录」按钮）
+    auto_started: Cell<bool>,
     icons: RefCell<HashMap<i64, Image>>,
     timeline: Rc<VecModel<HomeTimelineSegment>>,
     ticks: Rc<VecModel<slint::SharedString>>,
@@ -54,6 +56,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         ctx: ctx.clone(),
         tx: RefCell::new(None),
         busy: Cell::new(false),
+        auto_started: Cell::new(false),
         icons: RefCell::new(HashMap::new()),
         timeline: Rc::new(VecModel::default()),
         ticks: Rc::new(VecModel::default()),
@@ -118,6 +121,12 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
 }
 
 use crate::clock::now_unix;
+
+/// 设了 `ECHO_NO_DAEMON`（演示数据、截图脚本）时不自动启动后台记录程序。
+fn auto_start_allowed() -> bool {
+    std::env::var_os("ECHO_NO_DAEMON").is_none_or(|v| v.is_empty())
+        && std::env::current_exe().is_ok_and(|exe| exe.with_file_name("EchoDaemon.exe").exists())
+}
 
 /// 时段 → 波波的插画（与 `echo_core::convert` 的设定一致）。
 fn pose(tod: TimeOfDay) -> BoboPose {
@@ -217,6 +226,11 @@ impl HomeState {
         d.set_daemon_running(daemon_running);
         if daemon_running {
             d.set_daemon_starting(false);
+        } else if !self.auto_started.replace(true) && auto_start_allowed() {
+            // 记录程序应该一直在后台运行：打开界面时没在运行就自动启动它
+            if let Some(state) = STATE.with(|s| s.borrow().clone()) {
+                state.start_daemon();
+            }
         }
         d.set_has_data(v.has_data);
         d.set_screen_hours(v.screen_hours);

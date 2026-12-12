@@ -42,6 +42,10 @@ const GAP_SECS: i64 = 60;
 const MAX_PENDING: usize = 200_000;
 const META_BOOT: &str = "daemon.boot_ts";
 pub const META_PAUSE: &str = "daemon.paused_until";
+/// 启动后第一次检查更新前等待的秒数
+const UPDATE_FIRST_DELAY: i64 = 10 * 60;
+/// 之后每隔多久启动一次检查（Echo.exe 内部还会按 20 小时节流）
+const UPDATE_EVERY: i64 = 6 * 3600;
 
 pub struct Daemon {
     pub hwnd: HWND,
@@ -71,6 +75,8 @@ pub struct Daemon {
     pub media_source: Option<idle::Source>,
     pub uwp_retries: u32,
     pub quitting: bool,
+    /// 下一次启动后台检查更新的时间（Unix 秒）
+    next_update_check: i64,
 }
 
 impl Daemon {
@@ -103,6 +109,8 @@ impl Daemon {
             media_source: None,
             uwp_retries: 0,
             quitting: false,
+            // 开机后先等 10 分钟，不和登录时的其他程序抢资源
+            next_update_check: now + UPDATE_FIRST_DELAY,
         }
     }
 
@@ -352,6 +360,18 @@ impl Daemon {
             self.last_minute = now / 60;
             self.tray.set_night(self.is_night(now));
             self.run_reminders(now);
+            self.maybe_check_update(now);
+        }
+    }
+
+    /// 定时启动后台检查更新（实际约一天联网一次，由 Echo.exe 按 update.json 节流）。开发构建不检查。
+    fn maybe_check_update(&mut self, now: i64) {
+        if now < self.next_update_check && now + UPDATE_EVERY >= self.next_update_check {
+            return;
+        }
+        self.next_update_check = now + UPDATE_EVERY;
+        if self.config.update.auto_check && !cfg!(debug_assertions) {
+            crate::events::spawn_update_check();
         }
     }
 

@@ -56,6 +56,7 @@ if (-not $NoSeed) {
 if (-not $NoLaunch) {
     Write-Host '==> build Echo.exe' -ForegroundColor Cyan
     Invoke-Cargo @('build', '-q', '-p', 'echo-ui')
+    $env:ECHO_NO_DAEMON = '1'  # 只看演示数据，不自动启动后台记录
     $env:ECHO_DATA_DIR = $Out
     Start-Process (Join-Path $root 'target\debug\Echo.exe')
     Write-Host "Echo (demo) started with ECHO_DATA_DIR=$Out" -ForegroundColor Green

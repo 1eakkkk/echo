@@ -69,6 +69,16 @@ export global SettingsData {
     in property <bool> autostart-available: true;
     callback set-autostart(on: bool);
 
+    // ---- 更新
+    in-out property <bool> auto-update: true;
+    callback set-auto-update(on: bool);
+    /// 0 未检查 / 1 检查中 / 2 已是最新 / 3 有新版本 / 4 下载中 / 5 正在启动安装 / 6 出错
+    in property <int> update-phase;
+    in property <string> update-text;
+    callback check-update();
+    callback install-update();
+    callback open-release-page();
+
     // ---- 关于
     in property <string> version;
 }
@@ -181,6 +191,16 @@ export component SettingsPage {
                                 enabled: SettingsData.autostart-available;
                                 checked <=> SettingsData.autostart;
                                 toggled(on) => { SettingsData.set-autostart(on); }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "自动更新";
+                            description: "每天检查一次新版本，在你没打开 Echo 窗口时于后台安装";
+                            Switch {
+                                accessible-name: "自动更新";
+                                checked <=> SettingsData.auto-update;
+                                toggled(on) => { SettingsData.set-auto-update(on); }
                             }
                         }
                         Divider { }
@@ -373,6 +393,35 @@ export component SettingsPage {
                                 Label { text: "Echo"; style: Theme.title; }
                                 Label { text: "版本 " + SettingsData.version; style: Theme.caption; color: Theme.text-2; }
                                 Label { text: "你和 Windows 的每一天，都值得被记住。"; style: Theme.caption; color: Theme.text-2; }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: SettingsData.update-phase == 3 ? "发现新版本" : "检查更新";
+                            description: SettingsData.update-text != "" ? SettingsData.update-text
+                                : "从 GitHub 获取最新版本，不会上传任何数据";
+                            description-danger: SettingsData.update-phase == 6;
+                            HorizontalLayout {
+                                spacing: Theme.space-8;
+                                if SettingsData.update-phase == 3: Button {
+                                    kind: ButtonKind.text;
+                                    text: "更新内容";
+                                    clicked => { SettingsData.open-release-page(); }
+                                }
+                                if SettingsData.update-phase == 3: Button {
+                                    kind: ButtonKind.primary;
+                                    icon: Icons.download;
+                                    text: "立即更新";
+                                    clicked => { SettingsData.install-update(); }
+                                }
+                                if SettingsData.update-phase != 3: Button {
+                                    text: SettingsData.update-phase == 1 ? "正在检查…"
+                                        : SettingsData.update-phase == 4 ? "正在下载…"
+                                        : SettingsData.update-phase == 5 ? "正在安装…" : "检查更新";
+                                    enabled: SettingsData.update-phase != 1 && SettingsData.update-phase != 4
+                                        && SettingsData.update-phase != 5;
+                                    clicked => { SettingsData.check-update(); }
+                                }
                             }
                         }
                         Divider { }

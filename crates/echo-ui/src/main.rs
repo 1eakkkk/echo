@@ -18,6 +18,7 @@ mod single_instance;
 mod snapshot;
 mod theme;
 mod ui_state;
+mod update;
 mod window;
 
 use slint::ComponentHandle;
@@ -40,6 +41,11 @@ fn main() {
     // 开发用的离屏截图（只在 debug 构建里）
     #[cfg(debug_assertions)]
     if let Some(code) = snapshot::run_if_requested() {
+        std::process::exit(code);
+    }
+
+    // 后台检查更新（daemon 定时启动）：不开窗口，不占单实例锁
+    if let Some(code) = update::run_if_requested() {
         std::process::exit(code);
     }
 

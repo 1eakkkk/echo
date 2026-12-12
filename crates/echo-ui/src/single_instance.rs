@@ -26,7 +26,19 @@ impl Drop for InstanceGuard {
 
 /// 成功返回守卫；已有实例在运行时返回 `None`。
 pub fn acquire() -> Option<InstanceGuard> {
-    let name = wide(&echo_core::paths::instance_name(MUTEX_NAME));
+    acquire_named(MUTEX_NAME)
+}
+
+/// 主窗口是否已经打开（任何一个 Echo 主窗口）。
+pub fn main_window_open() -> bool {
+    let class = wide(MAIN_CLASS_NAME);
+    // SAFETY: class 以 0 结尾
+    !unsafe { FindWindowW(class.as_ptr(), null()) }.is_null()
+}
+
+/// 按名字（会加上实例后缀）取得一个命名 Mutex；已被占用时返回 `None`。
+pub fn acquire_named(base: &str) -> Option<InstanceGuard> {
+    let name = wide(&echo_core::paths::instance_name(base));
     // SAFETY: name 是以 0 结尾的 UTF-16 字符串
     let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
     // SAFETY: 紧跟在 CreateMutexW 之后读取

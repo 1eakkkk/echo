@@ -12,7 +12,7 @@ Windows 上的数字生活日记。Slogan：**你和 Windows 的每一天，都�
 - **只用原生 Rust，不用 Tauri / WebView / Electron**。界面用 Slint；后台 daemon 直接调 Win32（`windows-sys`），不引入 tokio。
 - 只支持 Windows（Win10 1903+）。
 - 极致轻量：daemon 常驻内存 < 8 MB；界面是独立进程，按需启动，关闭即退出。
-- 隐私：按键只计数，不记录内容和顺序；数据只存本地，不联网。
+- 隐私：按键只计数，不记录内容和顺序；数据只存本地，唯一联网是可关闭的检查更新（只请求 GitHub Releases）。
 - **必须安装使用**（Inno Setup，按用户安装），不做免安装版。
 - **UI 完全自绘**，不走 Windows 原生视觉（不用 Fluent / Mica），但窗口行为遵循 Windows 习惯。风格是**现代、精致、温暖、克制的俏皮**：界面要像一款高质量的现代桌面软件，温暖只来自暖色调、波波和文案。
   - 两条红线：不要「AI 味」（蓝紫渐变、玻璃拟态、发光），也不要「山寨味」（手绘描边、涂鸦、卡通字体）。
@@ -28,6 +28,7 @@ cargo build --release                              # 发布构建 → target/rel
 cargo test -p echo-core                            # 只跑纯逻辑单测
 powershell -NoProfile -File scripts/check.ps1      # 提交前必跑：fmt --check → clippy -D warnings → test
 powershell -NoProfile -File scripts/package.ps1    # 打包 → dist/Echo-Setup-<版本>.exe（需 Inno Setup 6.3+，见 installer/README.md）
+powershell -NoProfile -File scripts/release.ps1 0.2.0 # 改版本号、提交并打标签；git push origin main v0.2.0 后 Actions 自动打包发布
 powershell -NoProfile -File scripts/demo.ps1         # 生成 200 天演示数据到 %LOCALAPPDATA%\Echo-demo 并用它启动界面（-NoSeed 只启动）
 ```
 

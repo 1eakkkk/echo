@@ -121,6 +121,8 @@ Root: HKCU; Subkey: "Software\Classes\echo\shell\open\command"; ValueType: strin
 Filename: "{app}\{#DaemonExe}"; WorkingDir: "{app}"; Flags: nowait
 ; 可选：立即打开界面
 Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "{cm:LaunchEcho}"; Flags: nowait postinstall skipifsilent
+; 从设置页「立即更新」触发的静默安装（带 /relaunch=1）：装完重新打开界面
+Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Flags: nowait; Check: ShouldRelaunch
 
 [UninstallRun]
 ; 卸载前通知 daemon 退出（--quit 最多等 5 秒）
@@ -129,6 +131,12 @@ Filename: "{app}\{#DaemonExe}"; Parameters: "--quit"; Flags: runhidden waituntil
 [Code]
 var
   DeleteUserData: Boolean;
+
+{ 应用内更新：Echo.exe 以 /SILENT /relaunch=1 启动安装包，装完后重新打开界面 }
+function ShouldRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;
 
 { 通知正在运行的 daemon 退出。--quit 自己最多等 5 秒；没在运行时会立即返回。 }
 procedure QuitDaemon(const Exe: String);

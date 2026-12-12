@@ -22,6 +22,28 @@ pub struct Config {
     pub reminders: Reminders,
     pub rituals: Rituals,
     pub dnd: Dnd,
+    pub update: Update,
+}
+
+// ---------------------------------------------------------------- 更新
+
+/// 检查更新（唯一的联网功能，可以关闭）：只请求 GitHub Releases，不上传任何数据。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Update {
+    /// 每天在后台检查一次新版本
+    pub auto_check: bool,
+    /// 发现新版本后，在没有打开主窗口时静默下载并安装
+    pub auto_install: bool,
+}
+
+impl Default for Update {
+    fn default() -> Self {
+        Update {
+            auto_check: true,
+            auto_install: true,
+        }
+    }
 }
 
 // ---------------------------------------------------------------- 外观

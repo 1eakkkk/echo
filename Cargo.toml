@@ -28,6 +28,7 @@ windows-sys = { version = "0.101.0", features = [
   "Win32_Globalization",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  "Win32_Networking_WinHttp",
   "Win32_Security",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
@@ -71,6 +72,8 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.3"
+# 检查更新：校验下载的安装包（echo-ui）
+sha2 = "0.10.9"
 time = { version = "0.3.55", features = ["local-offset", "formatting", "macros"] }
 
 [workspace.lints.rust]
