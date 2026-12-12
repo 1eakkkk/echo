@@ -7,6 +7,7 @@
 
 mod app;
 mod card;
+mod clock;
 mod fonts;
 mod ipc_client;
 mod pages;
@@ -29,6 +30,8 @@ mod generated {
 use generated::*;
 
 fn main() {
+    clock::init_from_env();
+
     // 报告出图子进程（S5）：不占单实例锁、不开窗口，用软件渲染器画完 PNG 就退出
     if let Some(code) = pages::report::render::run_if_requested() {
         std::process::exit(code);

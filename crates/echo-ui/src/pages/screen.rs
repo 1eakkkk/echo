@@ -49,8 +49,9 @@ struct ScreenState {
     busy: Cell<bool>,
     detail: Cell<Option<AppId>>,
     show_all: Cell<bool>,
-    rows: RefCell<Vec<view::AppRow>>,
-    heat_days: RefCell<Vec<Option<Date>>>,
+    /// 保留上次查询结果，用于增量更新图表、展开应用表和查日历对应的日期。
+    view: RefCell<view::ScreenView>,
+    apps: Rc<VecModel<ScreenAppRow>>,
     icons: RefCell<HashMap<AppId, Image>>,
 }
 
@@ -71,14 +72,15 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         busy: Cell::new(false),
         detail: Cell::new(None),
         show_all: Cell::new(false),
-        rows: RefCell::new(Vec::new()),
-        heat_days: RefCell::new(Vec::new()),
+        view: RefCell::default(),
+        apps: Rc::default(),
         icons: RefCell::new(HashMap::new()),
     });
     STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
     state.sync_header();
 
     let d = ui.global::<ScreenData>();
+    d.set_apps(ModelRc::from(state.apps.clone()));
     let w = Rc::downgrade(&state);
     let with = move |f: &dyn Fn(&Rc<ScreenState>)| {
         if let Some(s) = w.upgrade() {
@@ -108,7 +110,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         today(&s.ctx)
     )));
     on!(on_open_day, |s, i| {
-        let day = s.heat_days.borrow().get(i as usize).copied().flatten();
+        let day = s.view.borrow().heat_days.get(i as usize).copied().flatten();
         if let Some(day) = day.filter(|d| *d <= today(&s.ctx)) {
             s.navigate(Period::containing(Mode::Day, day));
         }
@@ -226,8 +228,14 @@ impl ScreenState {
 
     fn open_app(&self, id: AppId) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let row = self.rows.borrow().iter().find(|r| r.app_id == id).cloned();
-        let name = row.map(|r| r.name).unwrap_or_default();
+        let name = self
+            .view
+            .borrow()
+            .apps
+            .iter()
+            .find(|r| r.app_id == id)
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
         self.detail.set(Some(id));
         let d = ui.global::<ScreenData>();
         d.set_detail(ScreenDetail {
@@ -257,7 +265,8 @@ impl ScreenState {
 
     fn sync_rows(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let rows = self.rows.borrow();
+        let view = self.view.borrow();
+        let rows = &view.apps;
         let n = if self.show_all.get() {
             rows.len()
         } else {
@@ -265,7 +274,7 @@ impl ScreenState {
         };
         let shown: Vec<ScreenAppRow> = rows[..n].iter().map(|r| self.app_row(r)).collect();
         let d = ui.global::<ScreenData>();
-        d.set_apps(ModelRc::new(VecModel::from(shown)));
+        super::sync_model(&self.apps, shown);
         d.set_app_count(rows.len() as i32);
         d.set_show_all(self.show_all.get());
     }
@@ -286,9 +295,8 @@ impl ScreenState {
         let Some(ui) = self.ui.upgrade() else { return };
         let d = ui.global::<ScreenData>();
         self.busy.set(false);
-        *self.heat_days.borrow_mut() = out.view.heat_days.clone();
-        *self.rows.borrow_mut() = out.view.apps.clone();
-        convert::apply_view(&d, &out.view);
+        convert::apply_view(&d, &out.view, &self.view.borrow());
+        self.view.replace(out.view);
         self.sync_rows();
         if let Some(det) = &out.detail
             && self.detail.get() == Some(det.app_id)

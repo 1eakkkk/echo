@@ -5,6 +5,8 @@
 
 use std::rc::Rc;
 
+use slint::{Model, VecModel};
+
 use crate::AppWindow;
 use crate::app::AppCtx;
 
@@ -24,4 +26,42 @@ pub fn setup_all(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     settings::setup(ui, ctx);
     report::setup(ui, ctx);
     achievement::setup(ui, ctx);
+}
+
+/// 保持模型和未变行的身份，避免每次刷新都重建 Slint 重复项、打断动画。
+/// 一次通知所有新增行（尤其是首次加载热力图和时间轴时）。
+fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
+    let old = model.row_count();
+    let new = items.len();
+    let mut items = items.into_iter();
+    for (i, item) in items.by_ref().take(old).enumerate() {
+        if model.row_data(i).as_ref() != Some(&item) {
+            model.set_row_data(i, item);
+        }
+    }
+    if new > old {
+        model.extend(items);
+    } else {
+        for i in (new..old).rev() {
+            model.remove(i);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_keeps_equal_rows_and_handles_growth_and_shrinkage() {
+        let first = Rc::new(1);
+        let model = VecModel::from(vec![first.clone(), Rc::new(2)]);
+        sync_model(&model, vec![Rc::new(1), Rc::new(3), Rc::new(4)]);
+        assert!(Rc::ptr_eq(&model.row_data(0).unwrap(), &first));
+        assert!(model.iter().map(|v| *v).eq([1, 3, 4]));
+        sync_model(&model, vec![Rc::new(5)]);
+        assert!(model.iter().map(|v| *v).eq([5]));
+        sync_model(&model, vec![]);
+        assert_eq!(model.row_count(), 0);
+    }
 }

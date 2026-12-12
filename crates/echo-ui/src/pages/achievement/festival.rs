@@ -21,11 +21,7 @@ thread_local! {
     static CACHE: RefCell<Option<(Date, Festive)>> = const { RefCell::new(None) };
 }
 
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+use crate::clock::now_unix;
 
 /// 插画名 → 波波姿势（与 `echo_core::festival` 的插画名一致）。
 fn pose(illustration: &str) -> BoboPose {

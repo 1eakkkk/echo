@@ -4,7 +4,7 @@ Windows 上的数字生活日记。Slogan：**你和 Windows 的每一天，都�
 
 ## 从哪里开始
 
-1. 先读 [docs/ROADMAP.md](docs/ROADMAP.md)，找到第一个没勾上的任务，从那里继续；完成后在文档里勾上。
+1. 先读 [docs/ROADMAP.md](docs/ROADMAP.md)，按优先级继续未完成的任务。对照 [docs/TESTING.md](docs/TESTING.md) 验收，性能数据记录在 [docs/perf.md](docs/perf.md)；只有实际验证通过的任务才勾选。
 2. 需求看 [docs/PRODUCT.md](docs/PRODUCT.md)，技术方案看 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，界面看 [docs/DESIGN.md](docs/DESIGN.md)，吉祥物看 [design/mascot/BRIEF.md](design/mascot/BRIEF.md)。
 
 ## 关键决策（已确认，不要推翻）
@@ -28,12 +28,12 @@ cargo build --release                              # 发布构建 → target/rel
 cargo test -p echo-core                            # 只跑纯逻辑单测
 powershell -NoProfile -File scripts/check.ps1      # 提交前必跑：fmt --check → clippy -D warnings → test
 powershell -NoProfile -File scripts/package.ps1    # 打包 → dist/Echo-Setup-<版本>.exe（需 Inno Setup 6.3+，见 installer/README.md）
+powershell -NoProfile -File scripts/demo.ps1         # 生成 200 天演示数据到 %LOCALAPPDATA%\Echo-demo 并用它启动界面（-NoSeed 只启动）
 ```
 
 - 依赖版本统一写在根 `Cargo.toml` 的 `[workspace.dependencies]`，各 crate 用 `xxx.workspace = true` 引用，不要在子 crate 里写版本号。
 - 工具链是 Rust 1.94：`slint` 固定在 `~1.18`（1.19 需要 Rust 1.95）。
-- 测试或手动调试时可用环境变量 `ECHO_DATA_DIR` 把数据目录从 `%LOCALAPPDATA%\Echo` 改到别处。
-- 打包命令（`scripts/package.ps1`）在 2.17 完成后补充。
+- 测试或手动调试时可用环境变量 `ECHO_DATA_DIR` 把数据目录从 `%LOCALAPPDATA%\Echo` 改到别处；设了它，命名管道和单实例 Mutex 名也会带上按目录算的后缀（`paths::instance_name`），可以和正式实例同时运行、互不连通。
 
 ## 生成波波插画（codex image_generation）
 
@@ -56,7 +56,7 @@ scripts/gen-image.sh <输出.png> <prompt文件> design/mascot/bobo-reference-sh
 crates/echo-core     纯逻辑（数据库、统计、换算、成就、配置、IPC 协议），可单元测试
 crates/echo-daemon   后台采集 + 托盘 + 提醒（EchoDaemon.exe，windows 子系统）
 crates/echo-ui       Slint 界面（Echo.exe）
-spikes/              技术验证的小程序（不进发布包）
+tools/icon-gen/      独立的图标、插画和安装向导资源生成工具
 assets/              运行时资源：fonts / icons / illustrations / tray
 design/              吉祥物设定稿、生图 prompt
 installer/           Inno Setup 脚本

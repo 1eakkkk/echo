@@ -36,11 +36,7 @@ thread_local! {
     static STATE: RefCell<Option<Rc<State>>> = const { RefCell::new(None) };
 }
 
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+use crate::clock::now_unix;
 
 pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     let state = Rc::new(State {

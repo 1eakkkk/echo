@@ -25,7 +25,7 @@ export component ScreenPage {
         if (root.ready) { root.grow = 1; }
     }
     changed ready => {
-        if (root.ready) { root.grow = 1; }
+        if (root.ready && root.grow < 1) { root.grow = 1; }
     }
 
     property <bool> show-list: !ScreenData.detail-open && !ScreenData.loading;

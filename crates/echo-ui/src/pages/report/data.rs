@@ -8,11 +8,16 @@ use echo_core::daytime::{self, DayStart, SystemTz};
 use echo_core::{Db, report, stats};
 use time::Date;
 
+use super::long::{self, Long, LongInputs};
 use super::period::ReportPeriod;
 use super::view::{self, Card, Inputs};
 
 pub struct Loaded {
     pub cards: Vec<Card>,
+    /// 长图版（没有数据时为 `None`）
+    pub long: Option<Long>,
+    /// 长图里排行应用的图标（PNG 原始字节；在界面线程解码，`slint::Image` 不能跨线程）
+    pub icons: Vec<(echo_core::model::AppId, Vec<u8>)>,
     pub has_data: bool,
     /// 最早一条记录所在的逻辑日（没有任何记录时为 `None`）
     pub since: Option<Date>,
@@ -37,20 +42,42 @@ pub fn load(
         .latest_use
         .map(|l| daytime::secs_since_day_start(l.ts - 1, start, &tz) as f64 / 86_400.0);
     let has_data = view::has_data(&r);
-    let cards = if has_data {
-        view::build(&Inputs {
-            report: &r,
-            period,
-            today,
+    if !has_data {
+        return Ok(Loaded {
+            cards: Vec::new(),
+            long: None,
+            icons: Vec::new(),
+            has_data,
             since,
-            latest_pos,
-            day_start: start,
-        })
-    } else {
-        Vec::new()
-    };
+        });
+    }
+    let cards = view::build(&Inputs {
+        report: &r,
+        period,
+        today,
+        since,
+        latest_pos,
+        day_start: start,
+    });
+    let extras = report::report_extras(conn, &r, start, &tz)?;
+    let long = long::build(&LongInputs {
+        report: &r,
+        extras: &extras,
+        period,
+        today,
+        since,
+        day_start: start,
+    });
+    let mut icons = Vec::new();
+    for a in &extras.ranking {
+        if let Some(png) = db.app_icon(a.app_id)? {
+            icons.push((a.app_id, png));
+        }
+    }
     Ok(Loaded {
         cards,
+        long: Some(long),
+        icons,
         has_data,
         since,
     })
@@ -113,8 +140,4 @@ pub fn spawn_worker(deliver: fn(Output) -> bool) -> mpsc::Sender<Job> {
     tx
 }
 
-pub fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+pub use crate::clock::now_unix;

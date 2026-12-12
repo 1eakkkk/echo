@@ -18,7 +18,7 @@ fn day_total(day: Date, secs: i64) -> DayTotal {
     }
 }
 
-fn week_report() -> Report {
+pub(super) fn week_report() -> Report {
     let first = date!(2026 - 11 - 30);
     let daily: Vec<DayTotal> = (0..7)
         .map(|i| {

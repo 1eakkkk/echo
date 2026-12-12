@@ -43,11 +43,7 @@ pub struct Worker {
     icons_sent: HashSet<AppId>,
 }
 
-pub fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+pub use crate::clock::now_unix;
 
 /// 把 daemon 还没落盘的区间并进来（裁剪到 `range`，跳过已经在库里的同一段）。
 pub fn merge_live(spans: &mut Vec<FocusSpan>, delta: &LiveDelta, range: TimeRange) {

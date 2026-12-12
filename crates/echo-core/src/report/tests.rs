@@ -79,6 +79,29 @@ fn weekly_report_has_every_card() {
 }
 
 #[test]
+fn extras_for_long_report() {
+    let (db, a, b) = setup();
+    let r = weekly_report(db.conn(), date!(2026 - 12 - 10), DayStart::default(), &TZ).unwrap();
+    let x = report_extras(db.conn(), &r, DayStart::default(), &TZ).unwrap();
+    // 9–12 点 4 小时（12-07 一小时 + 12-08 三小时），23 点两段各一小时（12-08、12-10 的 23:00–23:45）
+    assert_eq!(x.hourly[9], 2 * 3600);
+    assert_eq!(x.hourly[23], 3600 + 45 * 60);
+    assert_eq!(x.hourly[0], 3600);
+    assert_eq!(x.hourly.iter().sum::<i64>(), r.total_secs);
+    assert_eq!(x.ranking.len(), 2);
+    assert_eq!(x.ranking[0].app_id, b);
+    assert_eq!(x.ranking[0].name, "Google Chrome");
+    assert_eq!(x.ranking[1].app_id, a);
+    // 最长一次专注：12-08 09:00–12:00 的 Code
+    let f = x.longest_focus.unwrap();
+    assert_eq!((f.app_id, f.secs()), (a, 3 * 3600));
+    assert_eq!(x.top_keys, vec![(0x20, "空格", 900)]);
+    assert_eq!(x.top_shortcuts, vec![("Ctrl+Z".to_string(), 33)]);
+    // 三天分别从 9:00、9:00、22:00 开始
+    assert_eq!(x.first_use_avg, Some((9 * 3600 + 9 * 3600 + 22 * 3600) / 3));
+}
+
+#[test]
 fn monthly_and_yearly() {
     let (db, ..) = setup();
     let m = monthly_report(db.conn(), 2026, Month::December, DayStart::default(), &TZ).unwrap();

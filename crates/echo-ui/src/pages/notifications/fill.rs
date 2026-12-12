@@ -13,11 +13,7 @@ use crate::{AppChoice, AppWindow, NotifLimit, NotifPreview, NotifRecent, Notific
 /// 「最近的提醒」显示几条。
 const RECENT_LIMIT: usize = 8;
 
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+use crate::clock::now_unix;
 
 /// 从配置重新填充三张卡片和预览。
 pub fn refresh(ui: &AppWindow, ctx: &AppCtx, state: &State) {
@@ -55,9 +51,12 @@ pub fn refresh(ui: &AppWindow, ctx: &AppCtx, state: &State) {
         data.set_late_index(i);
         *state.late.borrow_mut() = v;
 
-        let apps = ctx
-            .with_db(|db| db.apps().unwrap_or_default())
-            .unwrap_or_default();
+        let apps = if r.app_limits.is_empty() {
+            Vec::new()
+        } else {
+            ctx.with_db(|db| db.apps().unwrap_or_default())
+                .unwrap_or_default()
+        };
         let limits: Vec<NotifLimit> = r
             .app_limits
             .iter()

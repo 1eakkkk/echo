@@ -24,7 +24,7 @@ pub const MUTEX_NAME: &str = r"Local\Echo.Daemon";
 const QUIT_WAIT: Duration = Duration::from_secs(5);
 
 pub fn quit_running() -> i32 {
-    let name = wide(MUTEX_NAME);
+    let name = wide(echo_core::paths::instance_name(MUTEX_NAME));
     let mutex =
         OwnedHandle(unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, FALSE, name.as_ptr()) });
     if !mutex.is_valid() {

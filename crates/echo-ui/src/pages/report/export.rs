@@ -146,11 +146,13 @@ unsafe fn run_dialog(dlg: Unknown, owner: Option<HWND>, file_name: &str) -> Opti
 /// 在子进程里出图，等它结束。超时则结束子进程。
 pub fn render(args: &RenderArgs) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("找不到 Echo.exe：{e}"))?;
-    let mut child = Command::new(exe)
-        .args(args.to_args())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| format!("启动出图进程失败：{e}"))?;
+    let mut cmd = Command::new(exe);
+    cmd.args(args.to_args()).creation_flags(CREATE_NO_WINDOW);
+    // 「模拟今天」时出图子进程也按同一天算，保证图片和界面一致
+    if crate::clock::simulated() {
+        cmd.env(crate::clock::ENV, crate::clock::offset().to_string());
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("启动出图进程失败：{e}"))?;
     let started = Instant::now();
     loop {
         match child.try_wait() {

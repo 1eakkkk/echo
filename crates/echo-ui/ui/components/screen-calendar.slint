@@ -167,12 +167,14 @@ export global ScreenTableCols {
 }
 
 /// 应用表格的一行：行高 48，悬停 surface-hover，点击进入详情。
-export component ScreenAppTableRow {
+export component ScreenAppTableRow inherits Rectangle {
     in property <ScreenAppRow> app;
     in property <float> grow: 1;
     callback clicked();
 
     height: 48px;
+    // 展开长列表时跳过视口外的整行；焦点环需要向外延伸。
+    clip: !focus.show-ring;
     accessible-role: button;
     accessible-label: root.app.name + "，" + root.app.duration + "，" + root.app.percent;
     accessible-action-default => { root.clicked(); }

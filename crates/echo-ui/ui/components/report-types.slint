@@ -76,3 +76,111 @@ export struct ReportCardData {
     /// 底部左侧：「周报 · 11 月 30 日 – 12 月 6 日」
     footer: string,
 }
+
+// ---------------------------------------------------------------- 长图报告（components/report-long.slint）
+
+/// 概览里的一格。`icon`：0 时钟 1 日历 2 键盘 3 点击 4 里程 5 鼠标 6 沙漏 7 日出 8 月亮 9 计时器 10 日历打勾
+export struct LongTile {
+    icon: int,
+    label: string,
+    value: string,
+    unit: string,
+    sub: string,
+}
+
+/// 一天里的四个时段（上午 / 下午 / 晚上 / 深夜）。
+export struct LongPart {
+    label: string,
+    hours: string,
+    percent: string,
+    share: float,
+    /// 前面各段占比之和（画分段条用）
+    start: float,
+}
+
+/// 应用排行的一行。
+export struct LongApp {
+    rank: int,
+    name: string,
+    icon: image,
+    has-icon: bool,
+    initial: string,
+    color-id: int,
+    duration: string,
+    percent: string,
+    /// 相对第一名的长度 0–1
+    share: float,
+}
+
+/// 高光时刻的一行。`icon` 同 [`LongTile`]
+export struct LongRecord {
+    icon: int,
+    label: string,
+    value: string,
+    sub: string,
+}
+
+/// 键位排行的一格。
+export struct LongKey {
+    key: string,
+    count: string,
+    /// 相对第一名 0–1
+    share: float,
+}
+
+export struct ReportLongData {
+    /// 「周报」「月报」「年度回响」
+    kind-title: string,
+    /// 「12 月 1 日 – 12 月 7 日」
+    period: string,
+    /// 「这是我们一起的第 28 周」
+    together: string,
+    /// 「这一周的屏幕时间」
+    total-lead: string,
+    n1: float,
+    u1: string,
+    show-n2: bool,
+    n2: float,
+    u2: string,
+    /// 中性环比（空串不显示）
+    compare: string,
+    /// 「够看 26 部电影」
+    total-note: string,
+    tiles: [LongTile],
+
+    daily-title: string,
+    daily-caption: string,
+    daily: [ReportBar],
+    /// 日均线的高度 0–1（< 0 不画）
+    daily-avg: float,
+    daily-avg-label: string,
+    /// 月报 / 年度：平均每个周几（空数组不显示）
+    weekday: [ReportBar],
+    weekday-caption: string,
+
+    hourly: [ReportBar],
+    hourly-caption: string,
+    /// 作息标签：「夜猫子」「早起鸟」…（空串不显示）
+    persona: string,
+    parts: [LongPart],
+
+    apps-caption: string,
+    apps: [LongApp],
+    records: [LongRecord],
+
+    keys: float,
+    keys-note: string,
+    top-keys: [LongKey],
+    shortcuts: [ReportRow],
+
+    mouse: float,
+    mouse-decimals: int,
+    mouse-unit: string,
+    mouse-rows: [ReportRow],
+
+    summary: string,
+    signoff: string,
+    bobo: BoboPose,
+    /// 「Echo · 周报 · 生成于 2026 年 12 月 12 日」
+    footer: string,
+}

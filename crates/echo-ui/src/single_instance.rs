@@ -26,7 +26,7 @@ impl Drop for InstanceGuard {
 
 /// 成功返回守卫；已有实例在运行时返回 `None`。
 pub fn acquire() -> Option<InstanceGuard> {
-    let name = wide(MUTEX_NAME);
+    let name = wide(&echo_core::paths::instance_name(MUTEX_NAME));
     // SAFETY: name 是以 0 结尾的 UTF-16 字符串
     let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
     // SAFETY: 紧跟在 CreateMutexW 之后读取

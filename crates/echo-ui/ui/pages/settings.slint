@@ -18,6 +18,7 @@ export struct ExcludedApp {
 /// 设置页的数据与回调（Rust：`ui.global::<SettingsData>()`）。
 export global SettingsData {
     in-out property <int> section;
+    callback refresh-section(int);
 
     // ---- 外观
     /// 当前强调色预设 0–5（与 AccentPreset::ALL 顺序一致）
@@ -47,7 +48,7 @@ export global SettingsData {
     // ---- 隐私与数据
     in property <bool> daemon-running;
     in property <bool> paused;
-    in property <string> pause-status;
+    in property <string> pause-status: "正在查询记录状态…";
     /// 0：30 分钟 / 1：1 小时 / 2：直到明天
     callback pause(kind: int);
     callback resume();
@@ -102,6 +103,11 @@ export component SettingsPage {
     property <length> nav-width: clamp((root.width - 2 * root.side) * 0.18, 148px, 224px);
     property <int> section: SettingsData.section;
     changed section => { scroll.scroll-y = 0; }
+    // 只在当前分类可见时读取对应的数据，返回同一分类也要刷新。
+    property <int> active-section: root.active ? root.section : -1;
+    changed active-section => {
+        if (self.active-section >= 0) { SettingsData.refresh-section(self.active-section); }
+    }
 
     VerticalLayout {
         padding-top: Theme.space-12;

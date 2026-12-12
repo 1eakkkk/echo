@@ -5,7 +5,7 @@
 //! 用 `slint::invoke_from_event_loop` 交回界面线程写入 `HomeData`。daemon 没运行时静默忽略。
 
 mod data;
-mod png;
+pub(crate) mod png;
 mod view;
 
 use std::cell::{Cell, RefCell};
@@ -16,9 +16,10 @@ use std::time::Duration;
 
 use echo_core::convert::lines::TimeOfDay;
 use echo_core::daytime::SystemTz;
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible};
 
+use super::sync_model;
 use crate::app::AppCtx;
 use crate::{
     AppWindow, BoboPose, HomeAppRow, HomeData, HomeTimelineSegment, HomeWeekDay, Page, Router,
@@ -116,11 +117,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         });
 }
 
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+use crate::clock::now_unix;
 
 /// 时段 → 波波的插画（与 `echo_core::convert` 的设定一致）。
 fn pose(tod: TimeOfDay) -> BoboPose {
@@ -213,8 +210,12 @@ impl HomeState {
                 d.set_bobo_line(v.bobo_line.into());
             }
         }
-        d.set_daemon_running(v.daemon_running);
-        if v.daemon_running {
+        #[cfg(debug_assertions)]
+        let daemon_running = v.daemon_running || crate::snapshot::pretend_daemon();
+        #[cfg(not(debug_assertions))]
+        let daemon_running = v.daemon_running;
+        d.set_daemon_running(daemon_running);
+        if daemon_running {
             d.set_daemon_starting(false);
         }
         d.set_has_data(v.has_data);
@@ -315,21 +316,4 @@ fn spawn_worker() -> mpsc::Sender<data::Job> {
         echo_core::log_error!("主页：启动后台查询线程失败：{e}");
     }
     tx
-}
-
-/// 原地更新模型：逐行比较，只改变了的行，避免重建列表打断动画。
-fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
-    let old = model.row_count();
-    for (i, item) in items.iter().enumerate() {
-        if i < old {
-            if model.row_data(i).as_ref() != Some(item) {
-                model.set_row_data(i, item.clone());
-            }
-        } else {
-            model.push(item.clone());
-        }
-    }
-    for i in (items.len()..old).rev() {
-        model.remove(i);
-    }
 }

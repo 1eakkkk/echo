@@ -17,6 +17,7 @@ use std::sync::mpsc;
 use echo_core::convert;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use super::sync_model;
 use crate::app::AppCtx;
 use crate::{AppWindow, KeyboardData, KeyboardHour, KeyboardKey, KeyboardShortcut, Page};
 use view::Period;
@@ -158,15 +159,27 @@ impl KeyboardState {
             &self.shortcuts,
             v.shortcuts
                 .into_iter()
-                .map(|s| KeyboardShortcut {
-                    keys: ModelRc::new(VecModel::from(
-                        s.keys
-                            .into_iter()
-                            .map(SharedString::from)
-                            .collect::<Vec<_>>(),
-                    )),
-                    count: s.count.into(),
-                    value: s.value,
+                .enumerate()
+                .map(|(i, s)| {
+                    // 嵌套的 ModelRc 按身份判等；组合键没变时复用原来的键帽列表。
+                    let keys = self
+                        .shortcuts
+                        .row_data(i)
+                        .map(|row| row.keys)
+                        .filter(|keys| keys.iter().eq(s.keys.iter().map(String::as_str)))
+                        .unwrap_or_else(|| {
+                            ModelRc::new(VecModel::from(
+                                s.keys
+                                    .into_iter()
+                                    .map(SharedString::from)
+                                    .collect::<Vec<_>>(),
+                            ))
+                        });
+                    KeyboardShortcut {
+                        keys,
+                        count: s.count.into(),
+                        value: s.value,
+                    }
                 })
                 .collect(),
         );
@@ -212,21 +225,4 @@ fn spawn_worker() -> mpsc::Sender<data::Job> {
         echo_core::log_error!("键盘统计：启动后台查询线程失败：{e}");
     }
     tx
-}
-
-/// 原地更新模型：逐行比较，只改变了的行，避免重建列表打断动画。
-fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
-    let old = model.row_count();
-    for (i, item) in items.iter().enumerate() {
-        if i < old {
-            if model.row_data(i).as_ref() != Some(item) {
-                model.set_row_data(i, item.clone());
-            }
-        } else {
-            model.push(item.clone());
-        }
-    }
-    for i in (items.len()..old).rev() {
-        model.remove(i);
-    }
 }

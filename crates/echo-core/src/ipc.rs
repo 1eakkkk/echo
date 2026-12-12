@@ -52,12 +52,14 @@ pub fn pipe_name(user: &str) -> String {
 }
 
 /// 当前用户的管道名（读取 `USERDOMAIN` + `USERNAME` 环境变量）。
+/// 设了 `ECHO_DATA_DIR` 时带上 [`crate::paths::instance_suffix`]，独立数据目录不会连到正式的 daemon。
 pub fn pipe_name_for_current_user() -> String {
     let user = std::env::var("USERNAME").unwrap_or_default();
-    match std::env::var("USERDOMAIN") {
+    let name = match std::env::var("USERDOMAIN") {
         Ok(domain) if !domain.is_empty() => pipe_name(&format!("{domain}.{user}")),
         _ => pipe_name(&user),
-    }
+    };
+    name + &crate::paths::instance_suffix()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

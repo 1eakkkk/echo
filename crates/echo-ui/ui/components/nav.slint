@@ -4,13 +4,34 @@ import { Theme } from "../theme.slint";
 import { Label, Icon, FocusRing, KeyboardFocus } from "basics.slint";
 import { Tooltip } from "tooltip.slint";
 
+/// 导航图标的悬停微动效，每个图标一种，动作贴合图标含义。
+export enum NavMotion {
+    /// 不动
+    none,
+    /// 主页：轻轻跳两下，第二下更低
+    hop,
+    /// 屏幕：以底座为轴左右晃一晃
+    tilt,
+    /// 键盘：像按键一样按下再回弹
+    press,
+    /// 铃铛：以挂点为轴摇铃，逐渐停下
+    ring,
+    /// 齿轮：带回弹地转过两个齿（120°，与 6 齿对称，结束姿态和起点一致）
+    spin,
+}
+
 /// 固定图标栏保留页面名提示和快捷键。
+///
+/// 动效：鼠标移入（或页面被选中）时播放一次 `phase` 0→1，各动作把 `phase` 映射成位移 / 旋转 / 缩放，
+/// `phase` 为 0 和 1 时都是静止姿态，所以播完瞬间归零看不出来，也不会持续重绘。
+/// 系统「减少动画」打开时不播放。FemtoVG / Skia 支持旋转缩放；软件渲染器回退时只保留位移。
 export component NavItem {
     in property <image> icon;
     in property <string> text;
     in property <bool> selected;
     /// 悬停提示里显示的快捷键，例如 "Ctrl+1"
     in property <string> shortcut;
+    in property <NavMotion> motion: NavMotion.none;
     callback clicked();
 
     height: Theme.nav-item-height;
@@ -20,24 +41,99 @@ export component NavItem {
     accessible-item-selected: root.selected;
     accessible-action-default => { root.clicked(); }
 
+    /// 一次动效的时长
+    property <duration> motion-duration: root.motion == NavMotion.spin ? 720ms : 640ms;
+    property <bool> playing;
+    property <float> phase: root.playing ? 1 : 0;
+    animate phase { duration: root.playing ? root.motion-duration : 0ms; easing: linear; }
+    /// 线性衰减包络：动作越往后越轻
+    property <float> damp: 1 - root.phase;
+    property <angle> turn: root.phase * 360deg;
+
+    // 动作 → 变换。值都很小：图标 20px，位移不超过 4px，角度不超过 14°（齿轮除外）。
+    property <length> motion-y: root.motion == NavMotion.hop ? -4.5px * abs(sin(root.turn)) * root.damp
+        : root.motion == NavMotion.press ? 1.5px * sin(root.turn * 1.5) * root.damp
+        : 0px;
+    property <angle> motion-rotation: root.motion == NavMotion.tilt ? 10deg * sin(root.turn * 2.5) * root.damp
+        : root.motion == NavMotion.ring ? 14deg * sin(root.turn * 4) * root.damp
+        : root.motion == NavMotion.spin ? 120deg * root.spin-progress
+        : 0deg;
+    property <float> motion-scale-x: root.motion == NavMotion.hop ? 1 + 0.06 * sin(root.turn * 2) * root.damp
+        : root.motion == NavMotion.press ? 1 + 0.06 * sin(root.turn * 1.5) * root.damp
+        : 1;
+    property <float> motion-scale-y: root.motion == NavMotion.hop ? 1 - 0.06 * sin(root.turn * 2) * root.damp
+        : root.motion == NavMotion.press ? 1 - 0.14 * sin(root.turn * 1.5) * root.damp
+        : 1;
+    /// easeOutBack：先冲过一点再回到终点
+    property <float> back-t: root.phase - 1;
+    property <float> spin-progress: 1 + 2.4 * root.back-t * root.back-t * root.back-t + 1.4 * root.back-t * root.back-t;
+    /// 按住时整体略微缩小，松开回弹
+    property <float> press-scale: ta.pressed && !Theme.reduce-motion ? 0.88 : 1;
+    animate press-scale { duration: Theme.move-fast; easing: ease-out-back; }
+
+    function play() {
+        if root.motion != NavMotion.none && !root.playing && !Theme.reduce-motion {
+            root.playing = true;
+        }
+    }
+
+    changed selected => {
+        if root.selected { root.play(); }
+    }
+
+    Timer {
+        // 比动画稍长一点，保证归零时已经停在终点
+        interval: root.motion-duration + 40ms;
+        running: root.playing;
+        triggered => { root.playing = false; }
+    }
+
     Rectangle {
         border-radius: Theme.radius-md;
+        // 选中底色由侧边栏的共享指示块画（app.slint），这里只管悬停和按下
         background: ta.pressed ? Theme.sidebar-pressed
-            : root.selected ? Theme.accent-soft
+            : root.selected ? Theme.transparent
             : ta.has-hover ? Theme.sidebar-hover
             : Theme.transparent;
         animate background { duration: Theme.dur-micro; easing: Theme.ease; }
     }
 
-    Icon {
-        source: root.icon;
-        color: root.selected ? Theme.accent-strong : ta.has-hover ? Theme.text : Theme.sidebar-icon;
-        animate color { duration: Theme.dur-micro; easing: Theme.ease; }
+    // 两种状态复用各自的着色纹理。切换路由只改可见性，避免重新栅格化所有导航图标。
+    glyph := Rectangle {
+        width: Theme.icon-size;
+        height: Theme.icon-size;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2 + root.motion-y;
+        transform-rotation: root.motion-rotation;
+        transform-scale-x: root.motion-scale-x * root.press-scale * 100%;
+        transform-scale-y: root.motion-scale-y * root.press-scale * 100%;
+        // 屏幕以底座晃，铃铛以挂点摇，其余绕中心
+        transform-origin: {
+            x: self.width / 2,
+            y: root.motion == NavMotion.tilt ? self.height
+                : root.motion == NavMotion.ring ? 1px
+                : root.motion == NavMotion.hop || root.motion == NavMotion.press ? self.height
+                : self.height / 2,
+        };
+
+        Icon {
+            visible: !root.selected;
+            source: root.icon;
+            color: ta.has-hover ? Theme.text : Theme.sidebar-icon;
+        }
+        Icon {
+            visible: root.selected;
+            source: root.icon;
+            color: Theme.accent-strong;
+        }
     }
 
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        changed has-hover => {
+            if self.has-hover { root.play(); }
+        }
     }
 
     focus := KeyboardFocus {

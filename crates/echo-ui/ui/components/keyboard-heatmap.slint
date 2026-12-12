@@ -23,8 +23,9 @@ export struct KeyboardKey {
 }
 
 /// 键盘热力图。`available-width` 由页面按 `Layout.content-width` 算好传入（避免宽高互相依赖）。
-export component KeyboardHeatmap {
+export component KeyboardHeatmap inherits Rectangle {
     in property <[KeyboardKey]> keys;
+    in property <bool> scrolling;
     in property <length> available-width;
     /// 入场进度（0 → 1）；为 0 时全部显示成 0 档，变成 1 时颜色 400ms 渐变到真实档位
     in property <float> grow: 1;
@@ -74,7 +75,7 @@ export component KeyboardHeatmap {
             animate background { duration: Theme.dur-number; easing: Theme.ease; }
         }
         cap := Rectangle {
-            y: ta.has-hover ? parent.lip - 1px : 0px;
+            y: !root.scrolling && ta.has-hover ? parent.lip - 1px : 0px;
             height: parent.height - parent.lip;
             border-radius: Theme.radius-sm;
             background: parent.level == 0 ? Theme.surface : parent.face;
@@ -104,7 +105,7 @@ export component KeyboardHeatmap {
         ta := TouchArea { }
         Tooltip {
             text: key.tip;
-            active: ta.has-hover;
+            active: !root.scrolling && ta.has-hover;
         }
     }
 }

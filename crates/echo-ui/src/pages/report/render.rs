@@ -1,7 +1,7 @@
 //! 离屏出图（docs/spikes.md S5）：
 //!
 //! ```text
-//! Echo.exe --render-report <week|month|year> <期间> <out.png> [--dark] [--accent <预设>] [--index <序号>]
+//! Echo.exe --render-report <week|month|year> <期间> <out.png> [--dark] [--accent <预设>] [--index <序号> | --long]
 //! ```
 //!
 //! `slint::platform::set_platform` 每个进程只能调一次、且必须在创建任何窗口之前，而主界面已经用了 winit
@@ -23,7 +23,7 @@ use slint::{ComponentHandle, LogicalSize, ModelRc, VecModel};
 
 use super::period::ReportPeriod;
 use super::{cards, data};
-use crate::{ReportRenderWindow, Theme};
+use crate::{ReportLongRenderWindow, ReportRenderWindow, Theme};
 
 pub const FLAG: &str = "--render-report";
 /// 导出图片相对界面逻辑像素的倍数
@@ -32,6 +32,9 @@ const SCALE: f32 = 2.0;
 const CARD_W: f32 = 360.0;
 const CARD_H: f32 = 640.0;
 const GAP: f32 = 24.0;
+/// 长图：内容宽 440（像手机屏幕）+ 两侧各 28 的留白，按 2.5 倍出图 ≈ 1240px 宽
+const LONG_W: f32 = 440.0 + 2.0 * 28.0;
+const LONG_SCALE: f32 = 2.5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderArgs {
@@ -41,6 +44,8 @@ pub struct RenderArgs {
     pub accent: AccentPreset,
     /// 只渲染第几张（从 0 开始）；`None` = 整组拼成长图
     pub card: Option<usize>,
+    /// 渲染长图版整页（忽略 `card`）
+    pub long: bool,
 }
 
 impl RenderArgs {
@@ -56,6 +61,7 @@ impl RenderArgs {
             dark: false,
             accent: AccentPreset::default(),
             card: None,
+            long: false,
         };
         let mut i = 3;
         while i < args.len() {
@@ -69,6 +75,7 @@ impl RenderArgs {
                     i += 1;
                     r.card = Some(s(i).parse().map_err(|_| "无法识别的卡片序号")?);
                 }
+                "--long" => r.long = true,
                 other => return Err(format!("未知参数：{other}")),
             }
             i += 1;
@@ -89,7 +96,9 @@ impl RenderArgs {
         }
         v.push("--accent".into());
         v.push(self.accent.as_str().into());
-        if let Some(c) = self.card {
+        if self.long {
+            v.push("--long".into());
+        } else if let Some(c) = self.card {
             v.push("--index".into());
             v.push(c.to_string().into());
         }
@@ -161,6 +170,17 @@ fn render(a: &RenderArgs) -> i32 {
         echo_core::log_warn!("出图：{} 没有数据", a.period.arg());
         return 2;
     };
+    if a.long {
+        return match loaded.long {
+            Some(long) => render_long(
+                &window,
+                a,
+                cards::long_to_slint(long, &loaded.icons),
+                family,
+            ),
+            None => 2,
+        };
+    }
     let mut list = loaded.cards;
     if let Some(i) = a.card {
         if i >= list.len() {
@@ -195,22 +215,61 @@ fn render(a: &RenderArgs) -> i32 {
         echo_core::log_error!("出图：显示组件失败：{e}");
         return 3;
     }
+    snapshot_to_png(ui.window(), &a.out)
+}
+
+/// 长图：先按固定宽度量出内容高度，再把窗口设成这么高，一次截完整页。
+fn render_long(
+    window: &Rc<MinimalSoftwareWindow>,
+    a: &RenderArgs,
+    data: crate::ReportLongData,
+    family: impl Into<slint::SharedString>,
+) -> i32 {
+    let ui = match ReportLongRenderWindow::new() {
+        Ok(ui) => ui,
+        Err(e) => {
+            echo_core::log_error!("出图：创建长图组件失败：{e}");
+            return 3;
+        }
+    };
+    let theme = ui.global::<Theme>();
+    theme.set_font_family(family.into());
+    theme.set_dark(a.dark);
+    theme.set_accent_preset(a.accent.index() as i32);
+    theme.set_system_reduce_motion(true);
+    ui.set_data(data);
+
+    window.dispatch_event(WindowEvent::ScaleFactorChanged {
+        scale_factor: LONG_SCALE,
+    });
+    window.set_size(LogicalSize::new(LONG_W, 1000.0));
+    if let Err(e) = ui.show() {
+        echo_core::log_error!("出图：显示长图组件失败：{e}");
+        return 3;
+    }
+    // 宽度定下来之后量高度（自动换行的文字按这个宽度排）
+    let height = ui.get_content_height().ceil().max(200.0);
+    window.set_size(LogicalSize::new(LONG_W, height));
+    snapshot_to_png(ui.window(), &a.out)
+}
+
+fn snapshot_to_png(window: &slint::Window, out: &std::path::Path) -> i32 {
     // 把时钟往后拨 10 秒，让入场动画 / 数字滚动全部走完
     CLOCK_OFFSET_MS.fetch_add(10_000, Ordering::Relaxed);
     slint::platform::update_timers_and_animations();
 
-    let shot = match ui.window().take_snapshot() {
+    let shot = match window.take_snapshot() {
         Ok(s) => s,
         Err(e) => {
             echo_core::log_error!("出图：截图失败：{e}");
             return 3;
         }
     };
-    match super::png_out::write_rgb(&a.out, shot.width(), shot.height(), shot.as_bytes()) {
+    match super::png_out::write_rgb(out, shot.width(), shot.height(), shot.as_bytes()) {
         Ok(()) => {
             echo_core::log_info!(
                 "出图：已写入 {}（{}×{}）",
-                a.out.display(),
+                out.display(),
                 shot.width(),
                 shot.height()
             );
@@ -240,10 +299,19 @@ mod tests {
             dark: true,
             accent: AccentPreset::Mint,
             card: Some(3),
+            long: false,
         };
         let v = a.to_args();
         assert_eq!(v[0], FLAG);
-        assert_eq!(RenderArgs::parse(&v[1..]), Ok(a));
+        assert_eq!(RenderArgs::parse(&v[1..]), Ok(a.clone()));
+        let long = RenderArgs {
+            card: None,
+            long: true,
+            ..a
+        };
+        let v = long.to_args();
+        assert_eq!(v.last().unwrap(), "--long");
+        assert_eq!(RenderArgs::parse(&v[1..]), Ok(long));
     }
 
     #[test]
@@ -256,5 +324,6 @@ mod tests {
         assert_eq!(ok.accent, AccentPreset::Apricot);
         assert!(!ok.dark);
         assert_eq!(ok.card, None);
+        assert!(!ok.long);
     }
 }

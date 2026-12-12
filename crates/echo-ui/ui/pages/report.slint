@@ -3,15 +3,21 @@
 // 数据和回调在 `ReportData`，Rust 侧见 src/pages/report.rs。卡片组件在 components/report-card.slint，
 // 与离屏出图共用：`ReportRenderWindow` 由 `Echo.exe --render-report` 子进程用软件渲染器画成 PNG。
 
-import { Theme } from "../theme.slint";
+import { Theme, Layout } from "../theme.slint";
 import { Page, Router } from "../router.slint";
 import {
-    ScrollView, PageHeader, EmptyState, Button, ButtonKind, IconButton, Icons, Label, BoboPose
+    ScrollView, PageHeader, EmptyState, Button, ButtonKind, IconButton, Icons, Label, BoboPose,
+    SegmentedControl, SkeletonBlock
 } from "../components.slint";
-import { ReportCardData, ReportCardKind, ReportRow, ReportBar } from "../components/report-types.slint";
+import {
+    ReportCardData, ReportCardKind, ReportRow, ReportBar,
+    ReportLongData, LongTile, LongPart, LongApp, LongRecord, LongKey
+} from "../components/report-types.slint";
 import { ReportCard } from "../components/report-card.slint";
+import { ReportLong } from "../components/report-long.slint";
 
 export { ReportCardData, ReportCardKind, ReportRow, ReportBar }
+export { ReportLongData, LongTile, LongPart, LongApp, LongRecord, LongKey }
 
 export global ReportData {
     /// 0 = 周报，1 = 月报，2 = 年度回响
@@ -34,6 +40,10 @@ export global ReportData {
     in-out property <string> empty-title;
     in-out property <string> empty-text;
     in-out property <[ReportCardData]> cards;
+    /// 长图版的数据（与 `cards` 同一次查询）
+    in-out property <ReportLongData> long;
+    /// 0 = 长图（默认），1 = 卡片
+    in-out property <int> view-mode;
 
     /// 正在导出 PNG
     in-out property <bool> saving;
@@ -44,15 +54,17 @@ export global ReportData {
 
     callback prev();
     callback next();
-    /// 整组拼成一张长图
+    /// 卡片版：整组卡片竖排拼成一张图
     callback save-all();
+    /// 长图版：整页报告导出成一张长图
+    callback save-long();
     /// 只保存第 index 张
     callback save-card(index: int);
     callback open-folder();
 }
 
 /// 一张卡片 + 悬停时右上角的「保存这张」。
-component ReportSlot {
+component ReportSlot inherits Rectangle {
     in property <ReportCardData> card;
     in property <int> index;
     in property <bool> live;
@@ -61,6 +73,8 @@ component ReportSlot {
     in property <length> slot-width: 360px;
     width: root.slot-width;
     height: 640px;
+    // 离开视口时整张跳过，不逐个遍历卡内的图表、文字和插画。
+    clip: true;
 
     ta := TouchArea {
         ReportCard {
@@ -96,6 +110,9 @@ export component ReportPage {
         if (root.active) { keys.focus(); }
     }
 
+    /// 长图版最宽 720，超出部分两侧均分留白（按正文可用宽度算，避免和布局形成绑定环）
+    property <length> long-pad: max(0px, (Layout.content-width - 720px) / 2);
+
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(event) => {
@@ -124,13 +141,20 @@ export component ReportPage {
                     enabled: ReportData.can-next;
                     clicked => { ReportData.next(); }
                 }
+                SegmentedControl {
+                    items: ["长图", "卡片"];
+                    segment-width: 56px;
+                    current-index <=> ReportData.view-mode;
+                }
                 Button {
                     kind: ButtonKind.primary;
                     icon: Icons.image;
-                    text: ReportData.saving ? "正在保存…" : "保存为图片";
-                    tooltip: "整组卡片拼成一张长图";
+                    text: ReportData.saving ? "正在保存…" : ReportData.view-mode == 0 ? "保存长图" : "保存为图片";
+                    tooltip: ReportData.view-mode == 0 ? "整份报告导出成一张适合手机查看的长图" : "整组卡片竖排拼成一张图";
                     enabled: !ReportData.saving && !ReportData.loading && ReportData.cards.length > 0;
-                    clicked => { ReportData.save-all(); }
+                    clicked => {
+                        if (ReportData.view-mode == 0) { ReportData.save-long(); } else { ReportData.save-all(); }
+                    }
                 }
             }
 
@@ -173,7 +197,34 @@ export component ReportPage {
                 animate: root.active;
             }
 
-            if ReportData.cards.length > 0: grid := Rectangle {
+            // 查询中：按长图的版式摆出骨架
+            if ReportData.loading && !ReportData.locked: HorizontalLayout {
+                padding-left: root.long-pad;
+                padding-right: root.long-pad;
+                VerticalLayout {
+                    spacing: Theme.space-24;
+                    SkeletonBlock { height: 220px; border-radius: Theme.radius-xl; }
+                    SkeletonBlock { width: 96px; height: 20px; }
+                    HorizontalLayout {
+                        spacing: Theme.space-12;
+                        for i in 3: SkeletonBlock { height: 112px; border-radius: Theme.radius-lg; }
+                    }
+                    SkeletonBlock { height: 240px; border-radius: Theme.radius-lg; }
+                }
+            }
+
+            if !ReportData.loading && ReportData.view-mode == 0 && ReportData.cards.length > 0: HorizontalLayout {
+                padding-left: root.long-pad;
+                padding-right: root.long-pad;
+                ReportLong {
+                    data: ReportData.long;
+                    compact: Layout.content-width < 600px;
+                    live: root.active;
+                    grow: root.grow;
+                }
+            }
+
+            if !ReportData.loading && ReportData.view-mode == 1 && ReportData.cards.length > 0: grid := Rectangle {
                 property <length> gap: Theme.space-16;
                 property <int> cols: clamp(floor((self.width + self.gap) / (336px + self.gap)), 1, 4);
                 property <length> slot-width: (self.width - (self.cols - 1) * self.gap) / self.cols;
@@ -222,6 +273,29 @@ export component ReportRenderWindow inherits Window {
                 live: false;
                 grow: 1;
             }
+        }
+    }
+}
+
+/// 长图离屏出图：浅底上放整页报告，四周留 28。宽度由 Rust 设定（默认 440，像手机屏幕），
+/// 高度先按 `content-height` 量出来再设窗口大小（src/pages/report/render.rs）。
+export component ReportLongRenderWindow inherits Window {
+    in property <ReportLongData> data;
+    out property <length> content-height: layout.preferred-height;
+
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.body.size;
+    default-font-weight: Theme.weight-regular;
+
+    layout := VerticalLayout {
+        padding: 28px;
+        alignment: start;
+        ReportLong {
+            data: root.data;
+            compact: true;
+            live: false;
+            grow: 1;
         }
     }
 }

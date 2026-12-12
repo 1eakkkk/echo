@@ -15,6 +15,12 @@ use crate::stats::{self, AppShare, PeriodCompare};
 
 pub use crate::convert::lines::Period as ReportKind;
 
+mod extras;
+pub use extras::{
+    LongestFocus, RANKING_LEN, RankedApp, ReportExtras, TOP_KEYS_LEN, TOP_SHORTCUTS_LEN,
+    report_extras,
+};
+
 /// 最晚的一次使用（按「距一天起点最远」算：起点 4:00 时，凌晨 2 点比晚上 11 点更晚）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LatestUse {

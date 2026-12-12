@@ -6,7 +6,7 @@
 
 import { Theme, Layout } from "../theme.slint";
 import { Page, Router } from "../router.slint";
-import { ScrollView, EmptyState, Card, EntryCard, Callout, Chip, Button, ButtonKind, Icons, Label, VDivider, BoboPose } from "../components.slint";
+import { ScrollView, EmptyState, SkeletonBlock, Card, EntryCard, Callout, Chip, Button, ButtonKind, Icons, Label, VDivider, BoboPose } from "../components.slint";
 import { HomeTimelineSegment, HomeWeekDay, HomeAppRow, TimelineBand, WeekBars, AppRankRow } from "../components/home-charts.slint";
 import { Greeting, ScreenTimeValue, StatCard } from "../components/home-cards.slint";
 
@@ -101,6 +101,76 @@ component WeekCard inherits Card {
     }
 }
 
+/// 首次加载时的骨架：今日屏幕时间 → 输入统计栏 → 最常用应用 / 本周，与真实版式同高同位置。
+component HomeSkeleton inherits VerticalLayout {
+    spacing: Theme.space-32;
+    accessible-role: none;
+
+    VerticalLayout {
+        spacing: Theme.space-12;
+        SkeletonBlock { width: 112px; height: 18px; }
+        SkeletonBlock { width: 240px; height: 48px; border-radius: Theme.radius-md; }
+        SkeletonBlock { height: 8px; border-radius: Theme.radius-full; }
+        HorizontalLayout {
+            spacing: Theme.space-8;
+            for i in 5: SkeletonBlock { height: 10px; width: 32px; }
+        }
+    }
+
+    Rectangle {
+        background: Theme.surface-2;
+        border-radius: Theme.radius-lg;
+        HorizontalLayout {
+            padding: Layout.compact ? Theme.space-16 : Theme.space-20;
+            spacing: Layout.compact ? Theme.space-16 : Theme.space-24;
+            for i in 3: VerticalLayout {
+                spacing: Theme.space-8;
+                horizontal-stretch: 1;
+                SkeletonBlock { on-muted: true; width: 64px; height: 14px; }
+                SkeletonBlock { on-muted: true; width: 120px; height: 32px; border-radius: Theme.radius-md; }
+                SkeletonBlock { on-muted: true; height: 12px; }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: Theme.space-32;
+        VerticalLayout {
+            horizontal-stretch: 3;
+            spacing: Theme.space-16;
+            SkeletonBlock { width: 96px; height: 18px; }
+            for i in 4: HorizontalLayout {
+                spacing: Theme.space-12;
+                SkeletonBlock { width: 32px; height: 32px; border-radius: Theme.radius-md; }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    SkeletonBlock { height: 12px; width: 50%; }
+                    SkeletonBlock { height: 6px; border-radius: Theme.radius-full; }
+                }
+            }
+        }
+        if !Layout.compact: VerticalLayout {
+            horizontal-stretch: 2;
+            spacing: Theme.space-16;
+            SkeletonBlock { width: 64px; height: 18px; }
+            HorizontalLayout {
+                spacing: Theme.space-12;
+                alignment: space-between;
+                height: 176px;
+                for h[i] in [0.55, 0.8, 0.45, 0.95, 0.7, 0.35, 0.5]: VerticalLayout {
+                    alignment: end;
+                    SkeletonBlock {
+                        width: 20px;
+                        height: 160px * h;
+                        border-radius: Theme.radius-xs;
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component HomePage {
     /// 当前是否显示（不可见时暂停动画）
     in property <bool> active;
@@ -114,7 +184,7 @@ export component HomePage {
         if (root.ready) { root.grow = 1; }
     }
     changed ready => {
-        if (root.ready) { root.grow = 1; }
+        if (root.ready && root.grow < 1) { root.grow = 1; }
     }
 
     ScrollView {
@@ -142,6 +212,8 @@ export component HomePage {
                 clicked => { HomeData.start-daemon(); }
             }
         }
+
+        if HomeData.loading: HomeSkeleton { }
 
         if !HomeData.loading && !HomeData.has-data: EmptyState {
             title: "今天的故事刚刚开始";

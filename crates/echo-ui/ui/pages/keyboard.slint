@@ -105,10 +105,20 @@ export component KeyboardPage {
         if (root.ready) { root.grow = 1; }
     }
     changed ready => {
-        if (root.ready) { root.grow = 1; }
+        if (root.ready && root.grow < 1) { root.grow = 1; }
     }
 
+    // 滚动时指针连续掠过键帽，暂缓悬停效果，否则会不断使整块键盘缓存失效。
+    moving := Timer {
+        running: false;
+        interval: Theme.dur-state;
+        triggered => { self.running = false; }
+    }
     ScrollView {
+        scrolled => {
+            moving.running = true;
+            moving.restart();
+        }
         PageHeader {
             title: "键盘统计";
             subtitle: KeyboardData.range-label;
@@ -171,6 +181,10 @@ export component KeyboardPage {
             }
 
             KeyboardHeatmap {
+                // 键盘包含上百个键帽和文字，入场后仅在悬停、尺寸或数据改变时重绘。
+                clip: true;
+                cache-rendering-hint: root.grow >= 1 && self.width <= 4096phx;
+                scrolling: moving.running;
                 keys: KeyboardData.keys;
                 available-width: Layout.content-width;
                 grow: root.grow;

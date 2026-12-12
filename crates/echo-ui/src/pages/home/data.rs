@@ -39,11 +39,7 @@ pub struct Worker {
     line: Option<(String, TimeOfDay, bool, String)>,
 }
 
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+use crate::clock::now_unix;
 
 /// 没有数据库时（daemon 刚装好还没建库）的空汇总，仍然可以合并实时增量。
 fn empty_summary(now: i64, start: DayStart, tz: &dyn TimeZone) -> DaySummary {
@@ -92,9 +88,14 @@ impl Worker {
 
         let db = self.db();
         let (snapshot, daemon_running, delta) = ipc_client::live_snapshot(db, &job.pipe_name);
-        let now = delta
-            .as_ref()
-            .map_or_else(now_unix, |d| d.now.max(now_unix()));
+        let now = delta.as_ref().map_or_else(now_unix, |d| {
+            // 模拟日期时不用 daemon 的实时时间顶替
+            if crate::clock::simulated() {
+                now_unix()
+            } else {
+                d.now.max(now_unix())
+            }
+        });
         let queried = db.and_then(|db| Self::query(db, now, start, &tz, delta.as_ref()));
         drop(snapshot);
         if queried.is_none() {

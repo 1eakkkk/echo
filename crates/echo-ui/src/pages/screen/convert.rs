@@ -139,7 +139,7 @@ fn stat(s: &view::Stat) -> ScreenStat {
     }
 }
 
-pub fn apply_view(d: &ScreenData, v: &ScreenView) {
+pub fn apply_view(d: &ScreenData, v: &ScreenView, old: &ScreenView) {
     d.set_has_data(v.has_data);
     d.set_total_caption(v.total_caption.as_str().into());
     let mins = v.total_secs.max(0) / 60;
@@ -148,14 +148,30 @@ pub fn apply_view(d: &ScreenData, v: &ScreenView) {
     d.set_compare(v.compare.as_str().into());
     d.set_stat_a(stat(&v.stat_a));
     d.set_stat_b(stat(&v.stat_b));
-    d.set_timeline(timeline(&v.timeline));
-    d.set_hour_ticks(ticks(&v.hour_ticks));
-    d.set_hourly(simple(&v.hourly));
     d.set_now_at(v.now_at);
-    d.set_bars(bars(&v.bars));
-    d.set_y_ticks(ticks(&v.y_ticks));
-    d.set_heat(heat(&v.heat));
-    d.set_legend(legend(&v.legend));
+
+    // ModelRc 按身份比较。时钟走动或切回页面时，不要连未改变的图表一起重建。
+    if v.timeline != old.timeline {
+        d.set_timeline(timeline(&v.timeline));
+    }
+    if v.hour_ticks != old.hour_ticks {
+        d.set_hour_ticks(ticks(&v.hour_ticks));
+    }
+    if v.hourly != old.hourly {
+        d.set_hourly(simple(&v.hourly));
+    }
+    if v.bars != old.bars {
+        d.set_bars(bars(&v.bars));
+    }
+    if v.y_ticks != old.y_ticks {
+        d.set_y_ticks(ticks(&v.y_ticks));
+    }
+    if v.heat != old.heat {
+        d.set_heat(heat(&v.heat));
+    }
+    if v.legend != old.legend {
+        d.set_legend(legend(&v.legend));
+    }
 }
 
 pub fn detail(v: &DetailView, icon: Option<Image>) -> ScreenDetail {

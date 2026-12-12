@@ -43,7 +43,7 @@ pub fn run_if_requested() -> Option<i32> {
         return Some(2);
     };
     // 同一时刻只允许一张卡片
-    let name = wide(MUTEX_NAME);
+    let name = wide(&echo_core::paths::instance_name(MUTEX_NAME));
     // SAFETY: name 以 0 结尾
     let mutex = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
     // SAFETY: 紧跟在 CreateMutexW 之后读取
@@ -223,11 +223,7 @@ fn open_page(page: &str) {
     }
 }
 
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+use crate::clock::now_unix;
 
 #[cfg(test)]
 mod tests {

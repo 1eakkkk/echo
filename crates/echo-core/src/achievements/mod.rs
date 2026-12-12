@@ -199,17 +199,28 @@ pub(crate) fn read_row(conn: &Connection, id: &str) -> Result<Option<(i64, Optio
 
 /// 徽章墙：全部成就（按静态表顺序）+ 进度 + 解锁时间。
 pub fn list_with_progress(conn: &Connection) -> Result<Vec<AchievementStatus>> {
-    ACHIEVEMENTS
+    // 主页入口和成就墙都会读全表。一次读取同一份快照，避免每次切页逐枚查询。
+    let mut stmt =
+        conn.prepare("SELECT id, COALESCE(progress, 0), unlocked_at FROM achievement")?;
+    let saved = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                (row.get::<_, i64>(1)?, row.get(2)?),
+            ))
+        })?
+        .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
+    Ok(ACHIEVEMENTS
         .iter()
         .map(|def| {
-            let (progress, unlocked_at) = read_row(conn, def.id)?.unwrap_or((0, None));
-            Ok(AchievementStatus {
+            let (progress, unlocked_at) = saved.get(def.id).copied().unwrap_or_default();
+            AchievementStatus {
                 def,
                 progress: progress.clamp(0, def.target),
                 unlocked_at,
-            })
+            }
         })
-        .collect()
+        .collect())
 }
 
 /// 最近解锁的 `n` 个（主页入口卡片用），新的在前。

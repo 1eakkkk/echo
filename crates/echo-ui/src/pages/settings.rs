@@ -8,6 +8,8 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use echo_core::Db;
 use echo_core::daytime::{self, SystemTz, TimeZone};
@@ -29,6 +31,8 @@ struct State {
     candidates: RefCell<Vec<Candidate>>,
     /// 最近一次导出的目录（「打开文件夹」用）
     export_dir: RefCell<Option<PathBuf>>,
+    /// 只有最近一次请求可以更新状态（切页、手动刷新、暂停/恢复可能相继发生）。
+    status_seq: Arc<AtomicU64>,
 }
 
 #[derive(Clone)]
@@ -45,7 +49,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     load_from_config(ui, ctx);
     refresh_autostart(ui);
 
-    setup_developer(ui, ctx);
+    setup_developer(ui, ctx, &state);
     setup_appearance(ui, ctx);
     setup_record(ui, ctx, &state);
     setup_privacy(ui, ctx, &state);
@@ -60,19 +64,30 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     });
 
     let (weak, c) = (ui.as_weak(), ctx.clone());
+    data.on_refresh_section(move |section| {
+        let Some(ui) = weak.upgrade() else { return };
+        match section {
+            1 => refresh_excluded(&ui, &c),
+            2 => refresh_status(&ui, &c, &state),
+            4 if ui.global::<DeveloperData>().get_enabled() => {
+                ui.global::<DeveloperData>().invoke_refresh()
+            }
+            _ => {}
+        }
+    });
+
+    let weak = ui.as_weak();
     ctx.on_page_shown(move |page| {
         if page == Page::Settings
             && let Some(ui) = weak.upgrade()
         {
-            refresh_excluded(&ui, &c);
-            refresh_status(&ui, &c);
             refresh_autostart(&ui);
         }
     });
 }
 
 /// 仅按需读取元信息。开发者模式不写 config.toml，也不向 daemon 发送控制指令。
-fn setup_developer(ui: &AppWindow, ctx: &Rc<AppCtx>) {
+fn setup_developer(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
     let dev = ui.global::<DeveloperData>();
     let build = if cfg!(debug_assertions) {
         "调试版"
@@ -80,14 +95,14 @@ fn setup_developer(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         "发布版"
     };
     dev.set_build(format!("{build} · {}", std::env::consts::ARCH).into());
-    let (weak, c) = (ui.as_weak(), ctx.clone());
+    let (weak, c, s) = (ui.as_weak(), ctx.clone(), state.clone());
     dev.on_refresh(move || {
         let Some(ui) = weak.upgrade() else { return };
         let dev = ui.global::<DeveloperData>();
         if !dev.get_enabled() {
             return;
         }
-        refresh_status(&ui, &c);
+        refresh_status(&ui, &c, &s);
         let database = c.with_db(Db::schema_version);
         let text = match database {
             Some(Ok(version)) => format!("数据库结构 v{version}"),
@@ -96,6 +111,31 @@ fn setup_developer(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         };
         dev.set_database(text.into());
         dev.set_folder_error(Default::default());
+    });
+
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    let date_label = move |ctx: &AppCtx| {
+        const WEEKDAYS: [&str; 7] = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+        let d = daytime::logical_day(
+            crate::clock::now_unix(),
+            ctx.config().day_start(),
+            &SystemTz,
+        );
+        format!(
+            "{} 月 {} 日 · {}",
+            u8::from(d.month()),
+            d.day(),
+            WEEKDAYS[d.weekday().number_days_from_monday() as usize]
+        )
+    };
+    dev.set_date_label(date_label(ctx).into());
+    dev.on_set_date_offset(move |days| {
+        let Some(ui) = weak.upgrade() else { return };
+        crate::clock::set_offset_days(i64::from(days));
+        let dev = ui.global::<DeveloperData>();
+        dev.set_date_offset(days);
+        dev.set_date_label(date_label(&c).into());
+        echo_core::log_info!("开发者模式：模拟今天偏移 {days} 天");
     });
 
     let weak = ui.as_weak();
@@ -323,6 +363,10 @@ fn show_candidates(ui: &AppWindow, ctx: &AppCtx, state: &State, query: &str) {
 
 /// 把配置里的排除列表（exe 名）配上数据库里的显示名，推给界面。
 fn refresh_excluded(ui: &AppWindow, ctx: &AppCtx) {
+    if ctx.config().record.excluded_apps.is_empty() {
+        ui.global::<SettingsData>().set_excluded(ModelRc::default());
+        return;
+    }
     let apps = ctx
         .with_db(|db| db.apps().unwrap_or_default())
         .unwrap_or_default();
@@ -369,7 +413,7 @@ fn sync_excluded_db(ctx: &AppCtx) {
 fn setup_privacy(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
     let data = ui.global::<SettingsData>();
 
-    let (weak, c) = (ui.as_weak(), ctx.clone());
+    let (weak, c, s) = (ui.as_weak(), ctx.clone(), state.clone());
     data.on_pause(move |kind| {
         let Some(ui) = weak.upgrade() else { return };
         let duration = match kind {
@@ -380,16 +424,16 @@ fn setup_privacy(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
         if let Err(e) = c.pipe.request(&Request::Pause { duration }) {
             echo_core::log_warn!("暂停记录失败：{e}");
         }
-        refresh_status(&ui, &c);
+        refresh_status(&ui, &c, &s);
     });
 
-    let (weak, c) = (ui.as_weak(), ctx.clone());
+    let (weak, c, s) = (ui.as_weak(), ctx.clone(), state.clone());
     data.on_resume(move || {
         let Some(ui) = weak.upgrade() else { return };
         if let Err(e) = c.pipe.request(&Request::Resume) {
             echo_core::log_warn!("恢复记录失败：{e}");
         }
-        refresh_status(&ui, &c);
+        refresh_status(&ui, &c, &s);
     });
 
     let (weak, s) = (ui.as_weak(), state.clone());
@@ -414,10 +458,26 @@ fn setup_privacy(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
     });
 }
 
-/// 向 daemon 查询记录状态，更新「暂停记录」一行。
-fn refresh_status(ui: &AppWindow, ctx: &AppCtx) {
+/// 管道繁忙时可能等待 200ms，不在切页回调中等待。
+fn refresh_status(ui: &AppWindow, ctx: &AppCtx, state: &State) {
+    let pipe = ctx.pipe.name().to_owned();
+    let weak = ui.as_weak();
+    let latest = state.status_seq.clone();
+    let seq = latest.fetch_add(1, Ordering::Relaxed) + 1;
+    std::thread::spawn(move || {
+        let result =
+            crate::ipc_client::request(&pipe, &Request::Status, crate::ipc_client::DEFAULT_TIMEOUT);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if seq == latest.load(Ordering::Relaxed) {
+                apply_status(&ui, result);
+            }
+        });
+    });
+}
+
+fn apply_status(ui: &AppWindow, result: std::io::Result<Response>) {
     let data = ui.global::<SettingsData>();
-    match ctx.pipe.request(&Request::Status) {
+    match result {
         Ok(Response::Status(s)) => {
             data.set_daemon_running(true);
             data.set_paused(s.paused_until.is_some());
@@ -446,9 +506,8 @@ fn pause_status_text(paused_until: Option<i64>, now: i64, tz: &dyn TimeZone) -> 
 }
 
 fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+    // 导出目录名、暂停倒计时按真实时间走，不受「模拟今天」影响
+    crate::clock::real_now()
 }
 
 /// 选目录 → 后台线程导出到 `<目录>\Echo 导出 YYYY-MM-DD` → 回到界面线程显示结果。

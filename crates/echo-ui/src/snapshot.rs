@@ -1,18 +1,19 @@
 //! 开发用的离屏截图（只在 debug 构建里）：
 //!
 //! ```text
-//! Echo.exe --snapshot <输出目录> [--dark] [--accent <预设>] [--size <宽>x<高>] [--pages home,screen,...] [--celebrate]
+//! Echo.exe --snapshot <输出目录> [--dark] [--accent <预设>] [--size <宽>x<高>] [--scale <倍数>] [--pages home,screen,...] [--celebrate] [--daemon-ok]
 //! ```
 //!
 //! 用软件渲染器离屏创建完整的 `AppWindow`，照常 `setup_all` 加载真实数据，依次切到每个页面，
 //! 等后台查询和动画走完后各存一张 `<页面>.png`。不开窗口、不抢前台焦点，改界面时用来对照效果。
+//! `--daemon-ok` 让主页把后台当作在运行（截图时没有 daemon，否则会显示「后台记录没有在运行」）。
 //! 用 `ECHO_DATA_DIR` 指向一份数据副本，避免改动正式数据（例如庆祝卡片看完会清空待庆祝列表）。
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,12 @@ pub const FLAG: &str = "--snapshot";
 type Job = Box<dyn FnOnce() + Send>;
 
 static CLOCK_OFFSET_MS: AtomicU64 = AtomicU64::new(0);
+static PRETEND_DAEMON: AtomicBool = AtomicBool::new(false);
+
+/// 截图时是否把后台当作在运行（`--daemon-ok`）。
+pub fn pretend_daemon() -> bool {
+    PRETEND_DAEMON.load(Ordering::Relaxed)
+}
 
 struct Proxy(Arc<Mutex<VecDeque<Job>>>);
 
@@ -78,6 +85,7 @@ struct Args {
     accent: Option<AccentPreset>,
     width: f32,
     height: f32,
+    scale: f32,
     pages: Vec<String>,
     celebrate: bool,
 }
@@ -90,6 +98,7 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
         accent: None,
         width: 1200.0,
         height: 780.0,
+        scale: 1.0,
         pages: [
             "home",
             "screen",
@@ -109,6 +118,7 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
         match s(i) {
             "--dark" => a.dark = true,
             "--celebrate" => a.celebrate = true,
+            "--daemon-ok" => PRETEND_DAEMON.store(true, Ordering::Relaxed),
             "--accent" => {
                 i += 1;
                 a.accent = Some(AccentPreset::parse(s(i)).ok_or("无法识别的强调色")?);
@@ -118,6 +128,13 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
                 let (w, h) = s(i).split_once('x').ok_or("尺寸格式是 宽x高")?;
                 a.width = w.parse().map_err(|_| "宽度不是数字")?;
                 a.height = h.parse().map_err(|_| "高度不是数字")?;
+            }
+            "--scale" => {
+                i += 1;
+                a.scale = s(i).parse().map_err(|_| "倍数不是数字")?;
+                if !(1.0..=4.0).contains(&a.scale) {
+                    return Err("倍数应在 1 到 4 之间".into());
+                }
             }
             "--pages" => {
                 i += 1;
@@ -196,7 +213,9 @@ fn run(a: &Args) -> Result<(), String> {
         ui.global::<AchievementData>().set_celebrate_visible(false);
     }
 
-    window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 1.0 });
+    window.dispatch_event(WindowEvent::ScaleFactorChanged {
+        scale_factor: a.scale,
+    });
     window.set_size(LogicalSize::new(a.width, a.height));
     ui.show().map_err(|e| e.to_string())?;
     ctx.page_shown(Page::Home);
@@ -292,10 +311,17 @@ mod tests {
         assert_eq!(layout.get_content_width(), 1071.);
         click(32., 120.);
         assert_eq!(ui.global::<Router>().get_current(), Page::Screen);
+        let refreshed = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sections = refreshed.clone();
+        ui.global::<SettingsData>()
+            .on_refresh_section(move |i| sections.borrow_mut().push(i));
         click(32., 752.);
         assert_eq!(ui.global::<Router>().get_current(), Page::Settings);
         click(150., 220.);
         assert_eq!(ui.global::<SettingsData>().get_section(), 2);
+        click(32., 120.);
+        click(32., 752.);
+        assert_eq!(*refreshed.borrow(), [0, 2, 2]);
         click(150., 128.);
         assert_eq!(ui.global::<SettingsData>().get_section(), 0);
         let chosen = Rc::new(std::cell::Cell::new(-1));
@@ -317,7 +343,18 @@ mod tests {
         assert!(dev.get_show_size());
         click(1148., 508.);
         assert!(ui.global::<Theme>().get_reduce_motion());
-        click(1110., 572.);
+        // 模拟今天：前一天 / 后一天 / 回到今天都把新的偏移交给 Rust
+        let offsets = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let got = offsets.clone();
+        dev.on_set_date_offset(move |d| got.borrow_mut().push(d));
+        click(1046., 572.);
+        click(860., 572.);
+        assert_eq!(*offsets.borrow(), [1, -1]);
+        dev.set_date_offset(3);
+        click(1124., 572.);
+        assert_eq!(offsets.borrow().last(), Some(&0));
+        dev.set_date_offset(0);
+        click(1110., 636.);
         assert!(dev.get_preview());
         assert!(!ui.global::<AchievementData>().get_celebrate_visible());
         window.dispatch_event(WindowEvent::KeyPressed {
@@ -332,5 +369,34 @@ mod tests {
         slint::platform::update_timers_and_animations();
         assert!(layout.get_compact());
         assert_eq!(layout.get_content_width(), 831.);
+
+        // 紧凑布局下通知页足够长。验证滚轮确实移动了内容，切页后仍能恢复原滚动位置。
+        let advance = |ms| {
+            CLOCK_OFFSET_MS.fetch_add(ms, Ordering::Relaxed);
+            slint::platform::update_timers_and_animations();
+            let shot = ui.window().take_snapshot().unwrap();
+            // 只比较标题所在区域，避开侧栏、滚动条和预览插画。
+            shot.as_slice()
+                .chunks_exact(shot.width() as usize)
+                .skip(50)
+                .take(180)
+                .flat_map(|row| row[90..400].iter().copied())
+                .collect::<Vec<_>>()
+        };
+        let router = ui.global::<Router>();
+        router.invoke_go(Page::Notifications);
+        let top = advance(600);
+        window.dispatch_event(WindowEvent::PointerScrolled {
+            position: LogicalPosition::new(480., 310.),
+            delta_x: 0.,
+            delta_y: -120.,
+        });
+        let scrolled = advance(600);
+        assert!(top != scrolled, "滚动后标题区域应发生变化");
+        router.invoke_go(Page::Screen);
+        advance(600);
+        router.invoke_go(Page::Notifications);
+        assert!(advance(60) != scrolled, "再次进入页面时仍应有淡入过渡");
+        assert!(advance(600) == scrolled, "返回通知页后滚动位置应保持不变");
     }
 }

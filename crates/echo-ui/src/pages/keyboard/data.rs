@@ -31,11 +31,7 @@ pub struct Worker {
     db: Option<Db>,
 }
 
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-}
+use crate::clock::now_unix;
 
 /// 期间的首尾逻辑日（周从周一开始；周、月包含今天之后的日子，没有数据而已）。
 pub fn period_days(period: Period, today: Date) -> (Date, Date) {
@@ -134,9 +130,14 @@ impl Worker {
 
         let db = self.db();
         let (_snapshot, _, delta) = ipc_client::live_snapshot(db, &job.pipe_name);
-        let now = delta
-            .as_ref()
-            .map_or_else(now_unix, |d| d.now.max(now_unix()));
+        let now = delta.as_ref().map_or_else(now_unix, |d| {
+            // 模拟日期时不用 daemon 的实时时间顶替
+            if crate::clock::simulated() {
+                now_unix()
+            } else {
+                d.now.max(now_unix())
+            }
+        });
         let today = daytime::logical_day(now, start, &tz);
         let (first, last) = period_days(job.period, today);
 

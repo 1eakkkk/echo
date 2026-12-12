@@ -84,7 +84,7 @@ fn main() {
 
 fn run() -> i32 {
     // 单实例：主线程一直持有这个 Mutex，`--quit` 靠它等待进程退出
-    let mname = wide(client::MUTEX_NAME);
+    let mname = wide(echo_core::paths::instance_name(client::MUTEX_NAME));
     let _mutex = win::OwnedHandle(unsafe { CreateMutexW(std::ptr::null(), TRUE, mname.as_ptr()) });
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         echo_core::log_info!("已有实例在运行，退出");

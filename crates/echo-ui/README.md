@@ -1,6 +1,6 @@
 # echo-ui（Echo.exe）
 
-Slint 界面进程。按需启动，关闭窗口即退出；只读数据库，设置写 `config.toml` 后通知 daemon。
+Slint 界面进程。按需启动，关闭窗口即退出；统计查询使用只读连接，设置写 `config.toml` 后通知 daemon。写库例外见[技术架构](../../docs/ARCHITECTURE.md)。
 
 ```bash
 cargo build -p echo-ui                          # 调试构建
@@ -33,19 +33,19 @@ src/fonts.rs          嵌入字体注册（HarmonyOS Sans SC 齐全才用，否�
 
 ## 页面开发约定（可以并行开发，互不冲突）
 
-以「屏幕使用」为例，只改这两个文件：
+以「屏幕使用」为例，从下列入口开始：
 
 1. `ui/pages/screen.slint`
-   - 在 `export global ScreenData { ... }` 里加属性和回调（数据从 Rust 进来，交互通过回调出去）。
+   - 在 `ui/pages/screen-data.slint` 的 `export global ScreenData { ... }` 里加属性和回调（数据从 Rust 进来，交互通过回调出去）。
    - `ScreenPage` 里用 `ScreenData.xxx` 渲染；外层是 `ScrollView`，第一个子元素是 `PageHeader`。
    - `in property <bool> active` 表示页面是否在前台，用它暂停动画（如 `Bobo { idle-animation: root.active; }`）。
 2. `src/pages/screen.rs`
    - `setup` 里设初值、挂 `ScreenData` 的回调；耗时查询放在 `ctx.on_page_shown(|page| ...)` 里，页面切到前台时再做。
    - 查数据库：`ctx.with_db(|db| ...)`，返回 `None` 表示还没有数据库（显示空状态）。
    - 改设置：`ctx.update_config(|cfg| ...)`（自动保存并通知 daemon）。
-   - 和 daemon 通信：`ctx.pipe.request(&Request::...)`（目前是占位，返回 `NotConnected`）。
+   - 和 daemon 通信：`ctx.pipe.request(&Request::...)` 是同步命名管道调用，默认超时 200 ms。周期查询放在工作线程；需要合并实时增量时参考 [ipc_client::live_snapshot](src/ipc_client.rs)。
 
-全局名称：`HomeData` / `ScreenData` / `KeyboardData` / `NotificationsData` / `SettingsData`；`Page::{Home, Screen, Keyboard, Notifications, Settings}`；`Router.go(Page.xxx)` 跳页。新加全局要在 `ui/app.slint` 里 export，Rust 才能访问。
+全局名称：`HomeData` / `ScreenData` / `KeyboardData` / `NotificationsData` / `SettingsData` / `ReportData` / `AchievementData`；`Page::{Home, Screen, Keyboard, Notifications, Settings, Report, Achievements}`；`Router.go(Page.xxx)` 跳页。新加全局要在 `ui/app.slint` 里 export，Rust 才能访问。
 
 硬性规则：
 
@@ -77,13 +77,14 @@ src/fonts.rs          嵌入字体注册（HarmonyOS Sans SC 齐全才用，否�
 | `TabularNumber` | 大数字：`value`、`decimals`、`group-thousands`、`style`；逐位定宽，变化时 400ms 滚动 |
 | `Bobo` | `pose: BoboPose.*`、`size`、`idle-animation`（4–6 秒眨眼）、`interactive`（点击弹跳） |
 | `EmptyState` | 波波 + 标题 + 说明 + 可选按钮（`action-text` / `action()`） |
-| `NavItem` / `TitleBar` | 侧边栏项、标题栏（框架内部使用） |
+| `SkeletonBlock` | 骨架屏占位块：首次加载时按真实版式摆放，轻微呼吸（减少动画时静止）；放在 `surface-2` 底上时设 `on-muted` |
+| `NavItem` / `TitleBar` | 侧边栏项（`motion: NavMotion.*` 悬停微动效）、标题栏（框架内部使用）；选中底色是侧边栏共享的滑动指示块 |
 
 ## 导航与调试
 
 - `Ctrl+1…4` 切换主页面，`Ctrl+,` 打开设置。主导航固定为 64 个逻辑像素，悬停可查看页面名与快捷键。设置分类栏常驻，右侧内容独立滚动。
 - 页面根据 `Layout.content-width` 布局。扣除侧栏、分隔线和页边距后不足 880 时，`Layout.compact` 为 true。
-- 在「设置 → 开发者」打开本次会话的调试工具。可刷新后台与数据库状态、复制诊断摘要、打开日志或数据目录、显示布局尺寸、模拟减少动态效果、预览成就动画。关闭开发者模式会撤销临时预览。复制内容不包括路径、应用名或使用记录。
+- 在「设置 → 开发者」打开本次会话的调试工具。可刷新后台与数据库状态、复制诊断摘要、打开日志或数据目录、显示布局尺寸、模拟减少动态效果、模拟今天的日期（`src/clock.rs`，提前验收年度回响和节日彩蛋，只影响界面进程和它启动的出图子进程）、预览成就动画。关闭开发者模式会撤销临时预览。复制内容不包括路径、应用名或使用记录。
 
 调试构建支持离屏截图。建议将 `ECHO_DATA_DIR` 指向测试目录。以下命令输出深色小窗口截图。
 
@@ -91,6 +92,12 @@ src/fonts.rs          嵌入字体注册（HarmonyOS Sans SC 齐全才用，否�
 .\target\debug\Echo.exe --snapshot target\ui-preview --size 960x640 --dark --pages settings,settings-record,settings-privacy,settings-about,developer
 ```
 
+报告长图可以直接离屏导出（`--long`；不带它是卡片竖排，`--index N` 是单张卡片）。`ECHO_CLOCK_OFFSET`（秒）可以模拟日期：
+
+```powershell
+.\target\debug\Echo.exe --render-report week 2026-12-01 target\week.png --long
+```
+
 ## 体积
 
-Release `Echo.exe`：约 10.7 MB（11,202,560 字节，opt-level "s"；FemtoVG + 软件渲染，含全部插画和图标）。
+安装版体积与工作集统一记录在[性能记录](../../docs/perf.md)，以同一版本的发布构建为准。

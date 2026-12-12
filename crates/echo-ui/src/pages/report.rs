@@ -2,11 +2,15 @@
 //!
 //! 入口：屏幕使用页的三个报告入口（`ScreenData.open-report`）、主页底部「上周周报已生成」
 //! （`HomeData.open-report`）。进入后在后台线程查询（[`data`]），整理成一组竖版卡片（[`view`]）。
-//! 「保存为图片」走 `Echo.exe --render-report` 子进程离屏出图（[`render`]、[`export`]）。
+//! 默认显示长图版（[`long`]：一整页从上往下读完），也可以切到卡片版。
+//! 「保存长图 / 保存为图片」走 `Echo.exe --render-report` 子进程离屏出图（[`render`]、[`export`]）。
 
 mod cards;
 mod data;
 mod export;
+mod long;
+#[cfg(test)]
+mod long_tests;
 mod period;
 pub(crate) mod png_out;
 pub mod render;
@@ -31,6 +35,17 @@ use crate::app::AppCtx;
 use crate::{AppWindow, HomeData, Page, ReportCardData, ReportData, Router};
 use period::ReportPeriod;
 use render::RenderArgs;
+
+/// 「保存为图片」导出什么。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Export {
+    /// 长图版整页
+    Long,
+    /// 卡片版整组竖排
+    Cards,
+    /// 卡片版的第几张
+    Card(usize),
+}
 
 struct ReportState {
     ui: slint::Weak<AppWindow>,
@@ -83,8 +98,15 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
             }
         });
     });
-    d.on_save_all(|| with_state(|s| s.save(None)));
-    d.on_save_card(|i| with_state(|s| s.save(usize::try_from(i).ok())));
+    d.on_save_all(|| with_state(|s| s.save(Export::Cards)));
+    d.on_save_card(|i| {
+        with_state(|s| {
+            if let Ok(i) = usize::try_from(i) {
+                s.save(Export::Card(i));
+            }
+        });
+    });
+    d.on_save_long(|| with_state(|s| s.save(Export::Long)));
     d.on_open_folder(|| {
         with_state(|s| {
             if let Some(p) = s.saved.borrow().as_deref() {
@@ -187,9 +209,13 @@ impl ReportState {
         }
         self.sync_header(&ui);
         match loaded.filter(|l| l.has_data) {
-            Some(l) => self
-                .cards
-                .set_vec(l.cards.into_iter().map(cards::to_slint).collect::<Vec<_>>()),
+            Some(l) => {
+                if let Some(long) = l.long {
+                    d.set_long(cards::long_to_slint(long, &l.icons));
+                }
+                self.cards
+                    .set_vec(l.cards.into_iter().map(cards::to_slint).collect::<Vec<_>>());
+            }
             None => {
                 self.cards.set_vec(Vec::new());
                 d.set_empty_title(format!("{}还没有记录", p.kind().noun()).into());
@@ -207,8 +233,8 @@ impl ReportState {
         d.set_loading(false);
     }
 
-    /// 保存为图片：`card` 为 `None` 时整组拼成一张长图。
-    fn save(self: &Rc<Self>, card: Option<usize>) {
+    /// 保存为图片：长图版整页、卡片版整组，或者单张卡片。
+    fn save(self: &Rc<Self>, what: Export) {
         let Some(ui) = self.ui.upgrade() else { return };
         let d = ui.global::<ReportData>();
         if d.get_saving() || self.cards.row_count() == 0 {
@@ -216,10 +242,18 @@ impl ReportState {
         }
         let p = self.period.get();
         let mut name = p.file_stem();
-        if let Some(i) = card {
-            let eyebrow = self.cards.row_data(i).map(|c| c.eyebrow.to_string());
-            name = format!("{name} {}", eyebrow.unwrap_or_else(|| (i + 1).to_string()));
-        }
+        let card = match what {
+            Export::Card(i) => {
+                let eyebrow = self.cards.row_data(i).map(|c| c.eyebrow.to_string());
+                name = format!("{name} {}", eyebrow.unwrap_or_else(|| (i + 1).to_string()));
+                Some(i)
+            }
+            Export::Long => {
+                name = format!("{name} 长图");
+                None
+            }
+            Export::Cards => None,
+        };
         let Some(out) = export::choose_path(crate::window::hwnd(), &format!("{name}.png")) else {
             return;
         };
@@ -230,6 +264,7 @@ impl ReportState {
             dark: crate::theme::resolve_dark(appearance.theme),
             accent: appearance.accent,
             card,
+            long: what == Export::Long,
         };
         d.set_saving(true);
         d.set_notice("".into());

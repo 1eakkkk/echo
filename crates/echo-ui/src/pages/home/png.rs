@@ -1,8 +1,9 @@
-//! 应用图标 PNG 的最小解码器。
+//! 应用图标 PNG 解码。
 //!
 //! daemon 存进 `app.icon` 的是它自己编码的 32px RGBA PNG（zlib「stored」不压缩块，见
-//! `echo-daemon/src/png.rs`），为此引入完整的图片解码库不值得。这里只支持：8 位 RGBA / RGB、
-//! 非隔行、stored 块、5 种行过滤。其他格式返回 `None`，界面显示首字母占位。
+//! `echo-daemon/src/png.rs`），先走这里的最小解码器：8 位 RGBA / RGB、非隔行、stored 块、5 种行过滤。
+//! 其他 PNG（例如演示数据脚本用 System.Drawing 提取的压缩图标）交给报告导出已经在用的 `png` crate。
+//! 都解不了时返回 `None`，界面显示首字母占位。
 
 /// 图标最大边长，防止异常数据占用大量内存。
 const MAX_SIDE: u32 = 256;
@@ -10,6 +11,38 @@ const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
 /// 解码成 `(宽, 高, RGBA 非预乘像素)`。
 pub fn decode_rgba(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    decode_stored(png).or_else(|| decode_any(png))
+}
+
+/// 用 `png` crate 解任意 PNG（调色板、灰度、16 位都展开成 8 位 RGBA）。
+fn decode_any(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(data));
+    dec.set_transformations(
+        png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
+    );
+    let mut reader = dec.read_info().ok()?;
+    let (w, h) = {
+        let info = reader.info();
+        (info.width, info.height)
+    };
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
+        return None;
+    }
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let out = reader.next_frame(&mut buf).ok()?;
+    buf.truncate(out.buffer_size());
+    let rgba = match out.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::GrayscaleAlpha => buf
+            .chunks_exact(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        _ => return None,
+    };
+    (rgba.len() == (w * h * 4) as usize).then_some((w, h, rgba))
+}
+
+fn decode_stored(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     if png.len() < 8 || png[..8] != SIGNATURE {
         return None;
     }

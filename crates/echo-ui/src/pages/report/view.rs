@@ -146,7 +146,7 @@ fn prev_noun(kind: ReportKind) -> &'static str {
     }
 }
 
-fn next_line(kind: ReportKind) -> &'static str {
+pub(super) fn next_line(kind: ReportKind) -> &'static str {
     match kind {
         ReportKind::Week => "下周见",
         ReportKind::Month => "下个月见",
@@ -207,7 +207,7 @@ pub fn together_line(period: ReportPeriod, since: Option<Date>) -> String {
 }
 
 /// 距离主角：`< 1000 m` 用米，否则公里保留一位小数。
-fn distance(mm: i64) -> (f32, i32, &'static str) {
+pub(super) fn distance(mm: i64) -> (f32, i32, &'static str) {
     let m = mm.max(0) as f64 / 1000.0;
     if m < 1000.0 {
         (m.round() as f32, 0, "m")
@@ -375,7 +375,7 @@ fn keyboard(r: &Report) -> Card {
     c
 }
 
-fn mouse(r: &Report) -> Card {
+pub(super) fn mouse(r: &Report) -> Card {
     let input = &r.input;
     let mut c = Card::new(Kind::Mouse, "鼠标里程");
     c.lead = format!("{}，鼠标一共走了", r.kind.noun());

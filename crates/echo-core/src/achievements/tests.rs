@@ -47,6 +47,31 @@ fn table_is_well_formed() {
 }
 
 #[test]
+fn progress_list_preserves_order_and_defaults_for_partial_data() {
+    let db = Db::open_in_memory().unwrap();
+    db.conn()
+        .execute_batch(
+            "INSERT INTO achievement VALUES ('old_id', 100, 5), ('keys_1m', 2000000, 8),
+                                        ('undo_master', -1, NULL), ('first_echo', NULL, NULL);",
+        )
+        .unwrap();
+    let list = list_with_progress(db.conn()).unwrap();
+    assert!(
+        list.iter()
+            .map(|s| s.def.id)
+            .eq(ACHIEVEMENTS.iter().map(|d| d.id))
+    );
+    assert_eq!(list[0].progress, 0);
+    assert_eq!(list[1].progress, 1_000_000);
+    assert_eq!(list[1].unlocked_at, Some(8));
+    assert!(
+        list[2..]
+            .iter()
+            .all(|s| s.progress == 0 && !s.is_unlocked())
+    );
+}
+
+#[test]
 fn first_run_unlocks_first_echo_only_once() {
     let db = Db::open_in_memory().unwrap();
     let now = local(datetime!(2026-12-11 10:00));

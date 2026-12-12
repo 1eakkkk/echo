@@ -36,9 +36,6 @@ export component ScrollView {
         if (flick.content-y < -root.max-scroll) { flick.content-y = -root.max-scroll; }
     }
     property <bool> scrollable: root.max-scroll > 0.5px;
-    property <bool> scrolling;
-    property <int> scroll-tick;
-    property <int> seen-tick;
 
     min-height: 64px;
     min-width: 64px;
@@ -60,11 +57,12 @@ export component ScrollView {
             content-width: self.width;
             content-height: max(self.height, content.preferred-height);
 
-            changed content-y => {
-                root.scroll-tick += 1;
-                root.scrolling = true;
+            // 只在滚动输入时续期，不要在惯性动画的每一帧都写属性、触发变更回调。
+            flicked => {
+                hide-bar.running = true;
+                hide-bar.restart();
+                root.scrolled();
             }
-            flicked => { root.scrolled(); }
 
             content := VerticalLayout {
                 width: flick.width;
@@ -81,17 +79,10 @@ export component ScrollView {
         }
     }
 
-    // 停止滚动约 0.7–1.4 秒后隐藏滚动条
-    Timer {
-        interval: 700ms;
-        running: root.scrolling;
-        triggered => {
-            if (root.seen-tick == root.scroll-tick) {
-                root.scrolling = false;
-            } else {
-                root.seen-tick = root.scroll-tick;
-            }
-        }
+    hide-bar := Timer {
+        interval: 1000ms;
+        running: false;
+        triggered => { self.running = false; }
     }
 
     // 滚动条（覆盖在内容上，不占布局）
@@ -109,9 +100,6 @@ export component ScrollView {
         height: root.height;
         visible: root.scrollable;
 
-        opacity: hover.has-hover || root.scrolling || drag.pressed ? 1 : 0;
-        animate opacity { duration: Theme.dur-fast; easing: Theme.ease; }
-
         thumb := Rectangle {
             x: parent.width - self.width - 3px;
             y: bar.track-pad + (bar.track - self.height) * max(0, min(1, bar.progress));
@@ -119,6 +107,9 @@ export component ScrollView {
             height: bar.thumb-h;
             border-radius: self.width / 2;
             background: Theme.border-strong;
+            // 只淡入滑块本身；不把整个轨道和命中区合成离屏图层。
+            opacity: hover.has-hover || hide-bar.running || drag.pressed ? 1 : 0;
+            animate opacity { duration: Theme.dur-fast; easing: Theme.ease; }
         }
 
         drag := TouchArea {
