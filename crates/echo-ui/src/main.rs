@@ -25,6 +25,11 @@ mod generated {
 use generated::*;
 
 fn main() {
+    // 报告出图子进程（S5）：不占单实例锁、不开窗口，用软件渲染器画完 PNG 就退出
+    if let Some(code) = pages::report::render::run_if_requested() {
+        std::process::exit(code);
+    }
+
     if let Ok(dir) = echo_core::paths::logs_dir() {
         echo_core::log::init(&dir, "ui");
     }

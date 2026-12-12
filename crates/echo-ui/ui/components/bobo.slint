@@ -18,6 +18,11 @@ export enum BoboPose {
     surprised,  // 惊讶
     tea,        // 捧茶（休息提醒）
     blanket,    // 裹毯子（收工）
+    // 节日彩蛋（echo_core::festival）
+    newyear,    // 元旦 / 春节：小红围巾 + 灯笼
+    birthday,   // 生日：派对帽 + 小蛋糕
+    coder,      // 10.24 程序员节：耳机 + 小键盘
+    anniversary, // Echo 周年：捧一颗小星星
 }
 
 export component Bobo {
@@ -39,6 +44,10 @@ export component Bobo {
         : root.pose == BoboPose.surprised ? @image-url("../../../../assets/illustrations/bobo-surprised@2x.png")
         : root.pose == BoboPose.tea ? @image-url("../../../../assets/illustrations/bobo-tea@2x.png")
         : root.pose == BoboPose.blanket ? @image-url("../../../../assets/illustrations/bobo-blanket@2x.png")
+        : root.pose == BoboPose.newyear ? @image-url("../../../../assets/illustrations/bobo-newyear@2x.png")
+        : root.pose == BoboPose.birthday ? @image-url("../../../../assets/illustrations/bobo-birthday@2x.png")
+        : root.pose == BoboPose.coder ? @image-url("../../../../assets/illustrations/bobo-1024@2x.png")
+        : root.pose == BoboPose.anniversary ? @image-url("../../../../assets/illustrations/bobo-anniversary@2x.png")
         : @image-url("../../../../assets/illustrations/bobo-idle@2x.png");
 
     // 眨眼：底部为原点的一次轻微「压扁—复原」

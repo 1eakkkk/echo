@@ -237,7 +237,7 @@ component ReportEntry {
         }
         VerticalLayout {
             alignment: center;
-            Chip { text: "即将推出"; }
+            Icon { source: Icons.chevron-right; size: Theme.icon-size-sm; color: Theme.text-3; }
         }
     }
 
@@ -247,10 +247,8 @@ component ReportEntry {
     FocusRing { show: focus.show-ring; radius: Theme.radius-lg; }
 }
 
-/// 报告入口：周报 / 月报 / 年度回响（功能还没做，点了只给一句低调的提示）。
+/// 报告入口：周报 / 月报 / 年度回响（进入报告页，见 pages/report.slint）。
 export component ScreenReports {
-    property <string> hint;
-
     VerticalLayout {
         spacing: Theme.space-12;
 
@@ -261,42 +259,20 @@ export component ScreenReports {
                 title: "周报";
                 desc: "每周一回顾上一周";
                 icon: Icons.file-text;
-                clicked => {
-                    ScreenData.open-report(0);
-                    root.hint = "周报还在准备中，做好了会出现在这里。";
-                }
+                clicked => { ScreenData.open-report(0); }
             }
             ReportEntry {
                 title: "月报";
                 desc: "每月初回顾上个月";
                 icon: Icons.calendar;
-                clicked => {
-                    ScreenData.open-report(1);
-                    root.hint = "月报还在准备中，做好了会出现在这里。";
-                }
+                clicked => { ScreenData.open-report(1); }
             }
             ReportEntry {
                 title: "年度回响";
-                desc: "一整年的数字生活";
+                desc: "12 月 15 日开放，回看一整年";
                 icon: Icons.trophy;
-                clicked => {
-                    ScreenData.open-report(2);
-                    root.hint = "年度回响还在准备中，年底见。";
-                }
+                clicked => { ScreenData.open-report(2); }
             }
         }
-        Label {
-            text: root.hint;
-            style: Theme.caption;
-            color: Theme.text-3;
-            opacity: root.hint != "" ? 1 : 0;
-            animate opacity { duration: Theme.dur-fast; easing: Theme.ease; }
-        }
-    }
-
-    Timer {
-        interval: 3s;
-        running: root.hint != "";
-        triggered => { root.hint = ""; }
     }
 }

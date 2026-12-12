@@ -11,9 +11,18 @@ import { ScreenPage, ScreenData } from "pages/screen.slint";
 import { KeyboardPage, KeyboardData } from "pages/keyboard.slint";
 import { NotificationsPage, NotificationsData } from "pages/notifications.slint";
 import { SettingsPage, SettingsData } from "pages/settings.slint";
+import { ReportPage, ReportData, ReportRenderWindow } from "pages/report.slint";
+import { AchievementPage, AchievementData, AchievementCelebration } from "pages/achievement.slint";
+import { BirthdayData } from "components/celebrate-birthday.slint";
 
 export { Theme, Layout, Page, Router, Chrome, TooltipState }
 export { HomeData, ScreenData, KeyboardData, NotificationsData, SettingsData }
+// 报告页的数据；ReportRenderWindow 给 `--render-report` 子进程离屏出图用
+export { ReportData, ReportRenderWindow }
+// 成就墙 / 庆祝卡片；设置页的生日（节日彩蛋）
+export { AchievementData, BirthdayData }
+// 仪式卡片小窗（`--card` 子进程）
+export { CardWindow } from "card/card.slint";
 
 component Sidebar inherits Rectangle {
     background: Theme.bg-sidebar;
@@ -53,14 +62,16 @@ component Sidebar inherits Rectangle {
                 icon: Icons.house;
                 text: "主页";
                 shortcut: "Ctrl+1";
-                selected: Router.current == Page.home;
+                selected: Router.current == Page.home || Router.current == Page.achievements
+                    || (Router.current == Page.report && ReportData.back-page == Page.home);
                 clicked => { Router.go(Page.home); }
             }
             NavItem {
                 icon: Icons.monitor;
                 text: "屏幕使用";
                 shortcut: "Ctrl+2";
-                selected: Router.current == Page.screen;
+                selected: Router.current == Page.screen
+                    || (Router.current == Page.report && ReportData.back-page == Page.screen);
                 clicked => { Router.go(Page.screen); }
             }
             NavItem {
@@ -198,10 +209,22 @@ export component AppWindow inherits Window {
                         active: Router.current == Page.settings;
                         SettingsPage { active: Router.current == Page.settings; }
                     }
+                    PageHost {
+                        active: Router.current == Page.report;
+                        ReportPage { active: Router.current == Page.report; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.achievements;
+                        AchievementPage { active: Router.current == Page.achievements; }
+                    }
                 }
             }
         }
     }
 
+    AchievementCelebration {
+        width: root.width;
+        height: root.height;
+    }
     TooltipLayer { }
 }

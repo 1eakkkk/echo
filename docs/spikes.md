@@ -116,6 +116,21 @@ Release `Echo.exe` 体积：约 10.7 MB（FemtoVG + 软件渲染，插画和图�
 
 软件渲染器没有阴影和圆角裁剪：报告卡片要设计成不依赖阴影（用描边和底色区分层次）。旋转、缩放动画在报告里也用不上。
 
-### 待做
+### 最终实现（阶段 5，`crates/echo-ui/src/pages/report/`）
 
-在阶段 3 实现报告页时落地 `--render-report`；本阶段只确认了 API。
+```text
+Echo.exe --render-report <week|month|year> <期间> <out.png> [--dark] [--accent <预设>] [--index <序号>]
+```
+
+- 期间：周报传那一周的周一 `2026-11-30`（任意一天都会对齐到周一），月报 `2026-11`，年度 `2026`；`--accent` 取 `apricot / mint / sky / berry / amber / graphite`；`--index` 只出第几张（从 0 开始），不传则整组。
+- `main()` 第一件事就是检查 `--render-report`（`render::run_if_requested`），在单实例锁、winit 后端之前，所以主界面开着时也能出图；日志写 `render` 前缀的文件。退出码：0 成功、1 参数错误、2 没有数据、3 渲染 / 写文件失败。
+- 平台：`RenderPlatform` 实现 `slint::platform::Platform`，`create_window_adapter` 返回同一个 `MinimalSoftwareWindow`（`RepaintBufferType::NewBuffer`）；`duration_since_start` 加了一个可拨动的偏移，截图前往后拨 10 秒再 `update_timers_and_animations()`，保证数字滚动、图表生长都停在终值（同时 `Theme.reduce-motion = true`）。
+- 字体：`set_platform` 之后调用同一个 `fonts::register()`，再把返回的家族写进出图组件自己的 `Theme.font-family`，与界面一致。
+- 组件：`ReportRenderWindow`（`ui/pages/report.slint`，从 `app.slint` 导出）竖排同一套 `ReportCard`（`ui/components/report-card.slint`），四周和卡片之间留 24；数据由子进程自己查库（`data::load`，与界面共用），不经过命令行传递。
+- 尺寸：逻辑 408 × (24 + N × 664)，派发 `WindowEvent::ScaleFactorChanged { scale_factor: 2.0 }` 后 `set_size(LogicalSize)`，即 @2x：单张 816×1376，周报整组（8 张）816×10 672。
+- 编码：`take_snapshot()` 得到 RGBA，去掉 alpha 存 RGB PNG（`png` 0.18，slint 的图片解码本来就依赖它，不增加体积），写 pHYs = 144 DPI。
+- 整组导出成**一张长图**而不是每张一个文件：手机上看 / 分享长图更顺手，一次保存一个文件也更好管理；单张用卡片上悬停出现的「保存这张」。
+- 主进程：`IFileSaveDialog`（windows-sys 没有 COM 方法封装，按 vtable 手写 SetFileTypes / SetOptions / SetFileName / Show / GetResult）选保存位置 → 后台线程启动子进程（`CREATE_NO_WINDOW`，最多等 60 秒）→ 回到界面线程给出低调提示和「打开所在文件夹」（`explorer /select,"路径"`）。
+- 软件渲染器限制的应对：卡片不用阴影、不用圆角裁剪，层次只靠 surface / surface-2 底色和 1px 描边。
+
+**待用户验证**：开发代理按约定不运行 Echo.exe，PNG 实际效果（字体、颜色、波波和 SVG 图标的清晰度）见 `docs/TESTING.md`「报告」一节。

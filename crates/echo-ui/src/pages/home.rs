@@ -78,6 +78,11 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     let tod = TimeOfDay::at(now_unix(), &SystemTz);
     data.set_greeting(tod.greeting().into());
     data.set_bobo_pose(pose(tod));
+    // 节日彩蛋：节日插画 + 节日文案替换今日一句
+    if let Some((festive, line)) = crate::pages::achievement::festival::today(ctx) {
+        data.set_bobo_pose(festive);
+        data.set_bobo_line(line.into());
+    }
 
     {
         let weak = Rc::downgrade(&state);
@@ -198,8 +203,16 @@ impl HomeState {
         let d = ui.global::<HomeData>();
         d.set_greeting(v.greeting.into());
         d.set_together(v.together.into());
-        d.set_bobo_pose(pose(v.time_of_day));
-        d.set_bobo_line(v.bobo_line.into());
+        match crate::pages::achievement::festival::today(&self.ctx) {
+            Some((festive, line)) => {
+                d.set_bobo_pose(festive);
+                d.set_bobo_line(line.into());
+            }
+            None => {
+                d.set_bobo_pose(pose(v.time_of_day));
+                d.set_bobo_line(v.bobo_line.into());
+            }
+        }
         d.set_daemon_running(v.daemon_running);
         if v.daemon_running {
             d.set_daemon_starting(false);

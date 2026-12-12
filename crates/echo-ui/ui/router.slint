@@ -2,7 +2,9 @@
 
 import { TooltipState } from "components/tooltip.slint";
 
-export enum Page { home, screen, keyboard, notifications, settings }
+/// `report` 是二级页面（周报 / 月报 / 年度回响），侧边栏高亮它的来源页（`ReportData.back-page`）。
+/// `achievements`（成就墙）是主页的二级页面。
+export enum Page { home, screen, keyboard, notifications, settings, report, achievements }
 
 export global Router {
     in-out property <Page> current: Page.home;

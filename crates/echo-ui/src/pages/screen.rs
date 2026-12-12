@@ -113,9 +113,10 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         s.show_all.set(!s.show_all.get());
         s.sync_rows();
     });
-    on!(on_open_report, |_s, kind| {
-        // 报告（阶段 5）还没做：界面上显示「即将推出」，这里只留入口
-        echo_core::log_info!("屏幕使用：点击了报告入口 {kind}（即将推出）");
+    on!(on_open_report, |s, kind| {
+        if let Some(ui) = s.ui.upgrade() {
+            super::report::open(&ui, kind, Page::Screen);
+        }
     });
 
     let w = Rc::downgrade(&state);

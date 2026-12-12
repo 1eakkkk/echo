@@ -8,9 +8,11 @@ use std::rc::Rc;
 use crate::AppWindow;
 use crate::app::AppCtx;
 
+pub mod achievement;
 pub mod home;
 pub mod keyboard;
 pub mod notifications;
+pub mod report;
 pub mod screen;
 pub mod settings;
 
@@ -20,4 +22,6 @@ pub fn setup_all(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     keyboard::setup(ui, ctx);
     notifications::setup(ui, ctx);
     settings::setup(ui, ctx);
+    report::setup(ui, ctx);
+    achievement::setup(ui, ctx);
 }

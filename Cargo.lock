@@ -1055,6 +1055,7 @@ version = "0.1.0"
 dependencies = [
  "echo-core",
  "embed-resource",
+ "png",
  "serde",
  "slint",
  "slint-build",

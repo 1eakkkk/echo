@@ -19,6 +19,8 @@ echo-core = { path = "crates/echo-core" }
 # 界面（仅 echo-ui）。slint 1.19 要求 Rust 1.95，当前工具链是 1.94，先固定在 1.18.x。
 slint = "~1.18.1"
 slint-build = "~1.18.1"
+# 报告 PNG 导出（echo-ui）。slint 的图片解码已经依赖它，不增加体积
+png = "0.18.1"
 
 # daemon 的 Win32 调用
 windows-sys = { version = "0.101.0", features = [

@@ -4,6 +4,7 @@
 import { Theme } from "../theme.slint";
 import { ScrollView, PageHeader, Card, Label, Divider, SegmentedControl, Dropdown, Switch, Button, ButtonKind, Icon, Icons, Bobo, BoboPose } from "../components.slint";
 import { SettingRow, AccentSwatch, AppPicker, AppChoice, ConfirmDialog } from "settings-parts.slint";
+import { BirthdayPicker } from "../components/celebrate-birthday.slint";
 
 export { AppChoice }
 
@@ -298,6 +299,12 @@ export component SettingsPage {
                     checked <=> SettingsData.autostart;
                     toggled(on) => { SettingsData.set-autostart(on); }
                 }
+            }
+            Divider { }
+            SettingRow {
+                title: "生日";
+                description: "这一天波波会换上节日装扮，只保存在本机";
+                BirthdayPicker { }
             }
             Divider { }
             SettingRow {
