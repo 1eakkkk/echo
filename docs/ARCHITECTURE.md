@@ -6,14 +6,14 @@
 
 ```
 ┌──────────────────────────────┐        ┌───────────────────────────────┐
-│ echo-daemon (常驻, ~5 MB)     │        │ echo-ui (按需启动, 关闭即退出)  │
+│ echo-daemon (后台常驻)        │        │ echo-ui (按需启动, 关闭即退出)  │
 │                              │        │                               │
 │  单线程 Win32 消息循环         │  命名  │  Slint 界面                    │
-│  ├─ 仅消息窗口 (message-only)  │ 管道   │  ├─ 主窗口 (完全自绘)            │
+│  ├─ 隐藏的普通顶层窗口         │ 管道   │  ├─ 主窗口 (完全自绘)            │
 │  │   ├─ WM_INPUT  (Raw Input) │◀──────▶│  ├─ 仪式卡片小窗                │
 │  │   ├─ WinEvent 前台切换回调  │        │  └─ 报告 PNG 导出               │
 │  │   ├─ 会话 / 电源事件         │        │                               │
-│  │   └─ 托盘图标消息            │        │  直接只读打开 SQLite (WAL)      │
+│  │   └─ 托盘图标消息            │        │  使用 SQLite 读快照 (WAL)       │
 │  ├─ SetTimer: 落盘 / 空闲检测 │        └───────────────────────────────┘
 │  ├─ 提醒调度 + Toast 通知      │                    │
 │  └─ 成就评估                   │                    │
@@ -26,8 +26,8 @@
 - **后台不带任何 UI 框架**：托盘、Toast、消息循环都直接调 Win32 / WinRT。
 - **没有异步运行时**（不引入 tokio）：所有事件都来自同一个 Win32 消息循环，单线程就够了，内存和二进制体积都最小。
 - **内存里累加，定时落盘**：计数先放在内存结构里，每 60 秒（以及锁屏、睡眠、退出时）一次事务写入 SQLite。
-- **界面直接读数据库**：WAL 模式支持一写多读；还没落盘的「实时增量」通过命名管道向后台要。
-- **仪式卡片也由 echo-ui 负责**：后台需要展示富内容卡片时，执行 `echo-ui --card morning`，小窗显示完就退出。后台自己只发简单 Toast。
+- **界面查询以只读为主**：WAL 模式支持一写多读，实时统计把数据库读快照与管道增量合并。当前 UI 在同步排除标记、清除记录和清空待庆祝队列时也会打开写连接；清库与后台重置的协调见[路线图 A1](ROADMAP.md)。
+- **仪式卡片也由 echo-ui 负责**：后台需要展示富内容卡片时，执行 `Echo.exe --card morning`，小窗显示完就退出。后台自己只发简单 Toast。
 
 ## 2. 界面技术：Slint
 
@@ -35,7 +35,7 @@
 
 | 方案 | 结论 |
 |---|---|
-| **Slint** ✅ | 声明式 `.slint` 语言写界面，内置属性动画和状态切换，适合做精致动效；支持 SVG 和 PNG；渲染器可选（Skia 画质最好，软件渲染器最省内存）；生态成熟，有 Windows 支持。桌面应用可免费商用（Royalty-free 许可，需在「关于」页注明使用了 Slint） |
+| **Slint** ✅ | 声明式 `.slint` 语言写界面，内置属性动画和状态切换，适合做精致动效；支持 SVG 和 PNG；渲染器可选（Skia 画质最好，软件渲染器最省内存）；生态成熟，有 Windows 支持。发布前按 Royalty-free 许可核对署名要求 |
 | egui | 即时模式，开发快，但难以做出精致的品牌感和细腻动效 |
 | iced | Elm 架构不错，但 wgpu 带来的内存基线偏高，动画支持弱 |
 | gpui | 能力强，但 API 不稳定，对 Zed 之外的项目支持有限 |
@@ -45,7 +45,7 @@
 
 **主题**：所有颜色 token 放在 Slint 的全局 `Theme` 单例里。用户在设置中更换强调色时只改这一处；波波的颜色固定，不受影响。
 
-**字体**：HarmonyOS Sans SC（中英文同一家族）随安装包分发，启动时用 Slint 的字体注册接口加载；授权核对和 Slint 的字体回退行为放在 Spike 里验证。
+**字体**：构建时嵌入 `assets/fonts/` 的字体文件。仅当 HarmonyOS Sans SC 的 400 / 500 / 700 三个字重都已注册时使用该家族，否则用 Microsoft YaHei UI。选择系统字体并不自动排除嵌入文件，发布前仍需核对许可，见 [S2](spikes.md)。
 
 **图标**：使用 Lucide 图标（ISC 许可）的 SVG，统一 1.75px 线宽，放在 `assets/icons/`。
 
@@ -57,33 +57,33 @@
 Echo/
 ├─ Cargo.toml                 # workspace
 ├─ crates/
-│  ├─ echo-core/              # 纯逻辑，无 Win32 依赖，可单元测试
+│  ├─ echo-core/src/          # 纯逻辑，无 Win32 依赖，可单元测试
 │  │   ├─ db.rs               # schema、迁移、写入、查询
 │  │   ├─ model.rs            # 数据结构
 │  │   ├─ stats.rs            # 聚合查询（日/周/月）
-│  │   ├─ convert.rs          # 「换算」系统
-│  │   ├─ achievements.rs     # 成就定义与评估
+│  │   ├─ convert/            # 「换算」系统
+│  │   ├─ achievements/       # 成就定义与评估
 │  │   ├─ config.rs           # 用户设置 (TOML)
 │  │   └─ ipc.rs              # 命名管道协议定义
-│  ├─ echo-daemon/            # #![windows_subsystem = "windows"]
+│  ├─ echo-daemon/src/        # #![windows_subsystem = "windows"]
 │  │   ├─ main.rs             # 消息循环
 │  │   ├─ input.rs            # Raw Input
 │  │   ├─ foreground.rs       # 前台窗口追踪
 │  │   ├─ idle.rs             # 空闲检测
 │  │   ├─ tray.rs             # 托盘图标与菜单
-│  │   ├─ notify.rs           # Toast
+│  │   ├─ toast.rs            # Toast
 │  │   ├─ scheduler.rs        # 提醒与仪式调度
 │  │   └─ pipe.rs             # IPC 服务端
 │  └─ echo-ui/
-│      ├─ main.rs
-│      ├─ window.rs           # 自绘窗口: NCCALCSIZE / 命中测试 / 圆角
+│      ├─ src/main.rs
+│      ├─ src/window.rs       # 自绘窗口: NCCALCSIZE / 命中测试 / 圆角
 │      └─ ui/
 │          ├─ theme.slint     # Theme 全局单例（全部 token）
 │          ├─ components/     # 按钮、开关、分段控件、卡片、图表…
-│          └─ pages/          # home / screen / keyboard / notifications / settings
-├─ spikes/                    # 技术验证的小程序（不进发布包）
+│          └─ pages/          # home / screen / keyboard / notifications / settings / report / achievement
+├─ tools/icon-gen/            # 图标、插画和安装向导资源工具
 ├─ assets/
-│  ├─ fonts/                  # HarmonyOS Sans SC
+│  ├─ fonts/                  # 构建时嵌入的字体
 │  ├─ icons/                  # Lucide SVG
 │  ├─ illustrations/          # 波波插画（透明底 PNG @1x/@2x）
 │  └─ tray/                   # 托盘图标
@@ -101,7 +101,7 @@ Echo/
 | crate | 用途 |
 |---|---|
 | `windows-sys` | daemon 的 Win32 调用（比 `windows` 编译更快、体积更小） |
-| `windows` | 仅 Toast 等 WinRT 部分 |
+| `windows` | Toast 和媒体播放状态等 WinRT 接口 |
 | `rusqlite` (bundled) | 数据库 |
 | `slint` | 界面（仅 echo-ui） |
 | `serde` + `toml` | 配置 |
@@ -121,6 +121,8 @@ strip = true
 ```
 
 ## 4. 数据模型（SQLite）
+
+下方为结构摘要。实际字段约束、索引、版本及升级顺序以 [db.rs 中的迁移](../crates/echo-core/src/db.rs) 为准。
 
 ```sql
 CREATE TABLE app (
@@ -167,6 +169,7 @@ CREATE TABLE shortcut_day (
 CREATE TABLE sys_event   (ts INTEGER, kind INTEGER);          -- boot/unlock/lock/sleep/wake
 CREATE TABLE achievement (id TEXT PRIMARY KEY, progress INTEGER, unlocked_at INTEGER);
 CREATE TABLE ritual_log  (day TEXT, kind TEXT, PRIMARY KEY (day, kind)); -- 防止同一天重复触发
+CREATE TABLE notification_log (ts INTEGER, kind TEXT, title TEXT, body TEXT); -- 通知历史
 CREATE TABLE meta        (key TEXT PRIMARY KEY, value TEXT);  -- schema 版本、安装日期等
 ```
 
@@ -197,7 +200,7 @@ CREATE TABLE meta        (key TEXT PRIMARY KEY, value TEXT);  -- schema 版本�
 
 - 安装到 `%LOCALAPPDATA%\Programs\Echo`（按用户安装，不弹 UAC）；后续可选「为所有用户安装」。
 - 创建开始菜单快捷方式，并写入 AUMID `Echo.App`，Toast 通知依赖它。
-- 注册开机自启（`HKCU\...\Run`）；「以最高权限运行」选项改用计划任务。
+- 按用户选择注册开机自启（`HKCU\...\Run`），并注册 `echo://` 协议供 Toast 按钮使用。
 - 安装完成后启动 daemon，并弹出首次见面的欢迎卡片。
 - 卸载时先通过命名管道通知 daemon 退出，再删除程序文件、自启项和 AUMID；询问用户「是否同时删除记录数据」（默认保留）。
 - 覆盖安装（升级）时保留数据；数据库 schema 迁移由 daemon 启动时自动完成。
@@ -205,4 +208,4 @@ CREATE TABLE meta        (key TEXT PRIMARY KEY, value TEXT);  -- schema 版本�
 其他系统集成：
 
 - **单实例**：用命名 Mutex。
-- **更新**（v1.0 之后）：检查更新只请求一个公开的版本清单（不上传任何数据），并且可以在设置里关掉；下载新安装包后静默覆盖安装。
+- **更新**：当前手动覆盖安装。联网检查更新留到 v1.0 之后另行评估，若引入，需先同步隐私说明、提供关闭选项且不上传用户记录。

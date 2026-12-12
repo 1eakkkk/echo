@@ -1,8 +1,6 @@
 # 技术验证结论（Spikes）
 
-每节写：做了什么、结论、关键代码位置、还需要人工验证的点。S3 由 daemon 负责人补充。
-
-> 状态说明：S1 / S2 / S5 的方案已经落进 `crates/echo-ui`，能编译、单元测试通过；**视觉和窗口行为还没有人工验证**（按约定不由开发代理运行 Echo.exe）。验证清单见各节末尾，以及 `docs/TESTING.md`「界面框架」一节。
+这里保留已经采用的技术方案和需要实机确认的 Windows 行为，不再单独维护原型工程。执行顺序见[路线图](ROADMAP.md)，通用回归见[验收清单](TESTING.md)。窗口、字体、Toast 和出图的视觉效果仍需实机验证，不由开发代理运行 Echo.exe。
 
 ## S1 Slint 自绘窗口
 
@@ -66,20 +64,25 @@
 
 结论：默认 `renderer-femtovg` + `renderer-software`。winit 后端按 FemtoVG → 软件渲染的顺序尝试，创建 GL 失败时自动回退（`try_create_window_with_fallback_renderer`）。也可用环境变量 `SLINT_BACKEND=winit-software` 强制。Skia 只保留为可选 feature（`--no-default-features --features renderer-skia,renderer-software`），**没有构建过**。
 
-Release `Echo.exe` 体积：约 10.7 MB（FemtoVG + 软件渲染，插画和图标全部嵌入；opt-level "s"）。
+## S3 后台采集：实现与实测分开验收
+
+- **窗口与调度**：[main.rs](../crates/echo-daemon/src/main.rs) 用隐藏的普通顶层窗口，而不是仅消息窗口，以便收到电源与任务栏重建广播。单线程同时处理窗口消息与命名管道事件。
+- **计时**：[app.rs](../crates/echo-daemon/src/app.rs) 每 5 秒检查状态、约每 60 秒尝试落盘。只提交已确认的在场区间，其余保留在内存，便于判定离开后回溯。[记录状态机测试](../crates/echo-daemon/src/recorder_tests.rs)覆盖跨落盘切窗、锁屏、熄屏、暂停和睡眠中断。
+- **实时读取**：界面在 [live_snapshot](../crates/echo-ui/src/ipc_client.rs) 内配合 SQLite 读快照获取后台增量，避免落盘交界处重复计数。
+- **待实测**：管理员窗口、UWP、媒体播放和多屏场景按 [TESTING.md](TESTING.md) 执行；1 小时性能和 7 天稳定性结果写入 [perf.md](perf.md)。单元测试不替代实机结论。
 
 ## S4 Toast 通知（daemon）
 
 ### 做法
 
-- **发送**：`windows` crate 的 WinRT（features 只开 `UI_Notifications`、`Data_Xml_Dom`、`Foundation`，daemon 另加 `Win32_System_WinRT` 用于 `RoInitialize`）。`ToastNotificationManager::CreateToastNotifierWithId("Echo.App")` → `XmlDocument::LoadXml` → `ToastNotification::CreateToastNotification` → `Show`。代码在 `crates/echo-daemon/src/toast.rs`。
+- **发送**：`windows` crate 的 WinRT（Toast 使用 `UI_Notifications`、`Data_Xml_Dom`，`Win32_System_WinRT` 用于 `RoInitialize`）。`ToastNotificationManager::CreateToastNotifierWithId("Echo.App")` → `XmlDocument::LoadXml` → `ToastNotification::CreateToastNotification` → `Show`。代码在 `crates/echo-daemon/src/toast.rs`。
 - **AUMID**：安装包给开始菜单快捷方式写 `AppUserModelID: Echo.App`；daemon 启动时也调用 `SetCurrentProcessExplicitAppUserModelID`。
 - **WinRT 初始化**：主线程 `RoInitialize(RO_INIT_MULTITHREADED)`。选 MTA 是为了让 `Show` 这类跨进程调用在主线程上同步阻塞、**不在 COM 模态循环里重入我们的窗口过程**（STA 会在调用期间分发 WM_INPUT 等消息）。初始化、创建 notifier、发送的所有错误都只记日志（`daemon.log`），不影响采集。
 - **插画**：Toast 的 `appLogoOverride` 只接受磁盘路径。`include_bytes!` 嵌入 4 张 @1x 插画（bobo-tea / bobo-blanket / bobo-celebrate / bobo-wave，共约 110 KB），启动时释放到 `%LOCALAPPDATA%\Echo\cache\`（已存在且大小一致就跳过）。文案里的其他插画名按 `toast::art_for` 映射到这 4 张。
 - **按钮 = 协议激活**：Toast 根节点 `launch="echo://open/home" activationType="protocol"`，按钮 `activationType="protocol" arguments="echo://..."`，「好的 / 知道了」用 `activationType="system" arguments="dismiss"`。安装包在 `HKCU\Software\Classes\echo` 注册 URL 协议 → `"{app}\Echo.exe" "%1"`（卸载时删除）。这样不需要 COM 激活器（`INotificationActivationCallback` + CLSID 注册），daemon 也不用常驻回调。
 - **URI 约定**（`echo_core::ipc::uri::EchoUri` 负责解析 / 生成）：`echo://open/<page>`（home / screen / achievements / report/weekly …）、`echo://snooze/<sedentary|eye|late_night>?minutes=10`。Echo.exe 收到 snooze 后用管道发 `Request::Snooze { kind, minutes }` 给 daemon，然后退出。
 - 同类 Toast 用同一个 `Tag`（`sedentary` / `eye` / 成就 id …），`Group = "echo"`，通知中心里新的替换旧的。
-- **体积**：release `EchoDaemon.exe` 2,109,440 字节（2.01 MB，之前 1.75 MB；增加的约 280 KB 中 110 KB 是嵌入的插画，其余是 WinRT 绑定和提醒 / 仪式逻辑），低于 3 MB 目标。
+- **S4 时的构建体积**：release `EchoDaemon.exe` 2,109,440 字节（2.01 MB，之前 1.75 MB；增加的约 280 KB 中 110 KB 是嵌入的插画，其余是 WinRT 绑定和提醒 / 仪式逻辑），低于 3 MB 目标。
 
 ### 为什么必须安装后才能看到 Toast
 
@@ -102,21 +105,7 @@ Release `Echo.exe` 体积：约 10.7 MB（FemtoVG + 软件渲染，插画和图�
 
 ## S5 离屏出图（报告分享图）
 
-### 推荐方案
-
-单独起一个子进程：`Echo.exe --render-report <参数> --out <png 路径>`。原因：`slint::platform::set_platform` 每个进程只能调用一次，而且必须在创建任何窗口之前；主界面已经用了 winit 后端，所以出图要在新进程里换成软件渲染平台。
-
-1. 自定义 `Platform`：`create_window_adapter` 返回 `slint::platform::software_renderer::MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer)`，然后 `slint::platform::set_platform(Box::new(...))`。
-2. 注册字体（同 `fonts::register`），创建报告组件（单独的 `ReportCard` 组件，复用 `Theme` 和组件库），设置数据。
-3. `window.set_size(PhysicalSize::new(w, h))`；需要 2× 图时派发 `WindowEvent::ScaleFactorChanged { scale_factor: 2.0 }`；`component.show()`。
-4. `component.window().take_snapshot()` → `SharedPixelBuffer<Rgba8Pixel>`（`i-slint-core` 1.18.1 `api.rs` 已确认存在）。
-5. 用 `png` crate 编码写文件，子进程退出码表示成败，主进程再把文件放进剪贴板或另存为。
-
-### 限制
-
-软件渲染器没有阴影和圆角裁剪：报告卡片要设计成不依赖阴影（用描边和底色区分层次）。旋转、缩放动画在报告里也用不上。
-
-### 最终实现（阶段 5，`crates/echo-ui/src/pages/report/`）
+Slint 的 `set_platform` 每个进程只能调用一次。主窗口使用 winit，出图因此在新进程内使用软件渲染平台。实现见 [report/render.rs](../crates/echo-ui/src/pages/report/render.rs)。
 
 ```text
 Echo.exe --render-report <week|month|year> <期间> <out.png> [--dark] [--accent <预设>] [--index <序号>]

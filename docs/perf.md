@@ -1,47 +1,51 @@
-# 性能记录
+# Echo 安装版性能与稳定性记录
 
-每个阶段结束时记录一次（ROADMAP「开发约定 · 性能」），目标见 ARCHITECTURE.md 第 5 节：
-daemon 工作集 < 8 MB、平均 CPU < 0.1%、`EchoDaemon.exe` < 3 MB、界面打开时内存 < 60 MB。
+只记录已安装的 release 构建。预算来自[技术架构 §5](ARCHITECTURE.md)，验收范围见[路线图 B3](ROADMAP.md)。尚无安装版实测记录，不能用编译成功、单测或调试截图作为达标证明。
 
-| 阶段 | 日期 | 版本 / 提交 | daemon 工作集 (MB) | daemon 平均 CPU (%) | `EchoDaemon.exe` | `Echo.exe` | 安装包 | 界面打开时工作集 (MB) | 备注 |
-|---|---|---|---|---|---|---|---|---|---|
-| 2 · v0.1 |  |  |  |  |  |  |  |  |  |
-| 3 · v0.2 |  |  |  |  |  |  |  |  |  |
-| 4 · v0.3 |  |  |  |  |  |  |  |  |  |
-| 5 · v0.4 |  |  |  |  |  |  |  |  |  |
-| 6 · v0.5 |  |  |  |  |  |  |  |  |  |
-| 7 · v1.0 |  |  |  |  |  |  |  |  |  |
+## 每个候选版本记录一次
 
-## 测量方法
+| 日期、版本 / 提交、环境 | 后台 1 小时工作集：均值 / 峰值 | 平均 CPU | UI 工作集 / 冷启动 | 后台 / UI / 安装包体积 | 每日写入 | 7 天结果、异常及复测 |
+|---|---|---|---|---|---|---|
+| 目标（非实测） | 常驻 < 8 MB，另列峰值 | < 0.1% | < 60 MB / < 400 ms | 后台 < 3 MB，其余记录实测值 | < 2 MB | 无崩溃、无无法解释的数据缺口或重复 |
 
-统一用**安装包安装后的 release 版**测量，不要用 `cargo run` 的调试构建。
+记录 Windows 版本、逻辑核数、DPI、渲染器与是否虚拟机。数据只包含统计结果，不附个人数据库、应用列表或完整路径。未测的列写「未测」，不要填 0。
 
-**体积**：`scripts/package.ps1` 结束时会打印两个 exe 和安装包的体积；也可以：
+## 体积与界面
+
+- 体积取自同一轮 `scripts/package.ps1` 输出，确认安装后的两个 exe 与该版本一致。
+- UI 冷启动从启动主进程到首页首帧可交互，记录测试条件与次数。打开主页静置 10 秒，确认没有仪式卡片或出图子进程，再测工作集；关闭后确认主进程退出。
 
 ```powershell
-Get-Item "$env:LOCALAPPDATA\Programs\Echo\*.exe" | Select-Object Name, @{n='KB';e={[math]::Round($_.Length/1KB)}}
+Get-Process Echo | Select-Object Id, @{n='WorkingSet(MB)';e={[math]::Round($_.WorkingSet64/1MB,2)}}
 ```
 
-**daemon 工作集**：开机自启后正常使用 30 分钟以上、界面关闭的状态下取值：
+## 后台 1 小时采样
+
+开机自启并正常使用至少 30 分钟后关闭界面。以下命令仅读取进程指标，每分钟采样一次；测试期间正常使用，不进入睡眠。CPU 按逻辑核数归一化。后台退出或重启应单独记录为异常，不跨进程拼接数据。
 
 ```powershell
-Get-Process EchoDaemon | Select-Object @{n='WorkingSet(MB)';e={[math]::Round($_.WorkingSet64/1MB,2)}}, @{n='Private(MB)';e={[math]::Round($_.PrivateMemorySize64/1MB,2)}}
+$daemon = @(Get-Process -Name EchoDaemon -ErrorAction Stop)
+if ($daemon.Count -ne 1) { throw '请确认只有一个待测后台实例' }
+$p = $daemon[0]
+$cpuStart = $p.TotalProcessorTime.TotalSeconds
+$timer = [Diagnostics.Stopwatch]::StartNew()
+$samples = foreach ($i in 1..60) {
+    Start-Sleep -Seconds 60
+    $p.Refresh()
+    if ($p.HasExited) { throw '后台已退出，请记录异常并重新测试' }
+    $p.WorkingSet64 / 1MB
+}
+$cpuSeconds = $p.TotalProcessorTime.TotalSeconds - $cpuStart
+$elapsed = $timer.Elapsed.TotalSeconds
+$memory = $samples | Measure-Object -Average -Maximum
+[pscustomobject]@{
+    Samples = $memory.Count
+    MeanMB = [math]::Round($memory.Average, 2)
+    PeakMB = [math]::Round($memory.Maximum, 2)
+    AverageCpuPercent = [math]::Round(100 * $cpuSeconds / $elapsed / [Environment]::ProcessorCount, 4)
+}
 ```
 
-**daemon 平均 CPU**：`CPU` 是累计的处理器秒数，取两次读数之差除以经过的秒数和逻辑核数：
+## 7 天使用
 
-```powershell
-$p1 = (Get-Process EchoDaemon).CPU; $t1 = Get-Date
-Start-Sleep -Seconds 600   # 期间正常使用电脑
-$p2 = (Get-Process EchoDaemon).CPU; $t2 = Get-Date
-$cores = [Environment]::ProcessorCount
-'{0:N4} %' -f (($p2 - $p1) / ($t2 - $t1).TotalSeconds / $cores * 100)
-```
-
-**界面打开时工作集**：打开 Echo 停在主页 10 秒后：
-
-```powershell
-Get-Process Echo | Select-Object @{n='WorkingSet(MB)';e={[math]::Round($_.WorkingSet64/1MB,2)}}
-```
-
-备注栏写测量环境（Windows 版本、DPI、是否虚拟机）和异常情况。
+按[手动清单](TESTING.md)覆盖换日、锁屏、睡眠、熄屏、暂停与排除。每天对照已知使用片段、落盘状态与异常日志。记录后台进程的写入字节增量，按进程生命周期分段；数据库文件净增长不等于写入量。发现异常时记录版本、触发步骤、影响时段与复测结果。
