@@ -55,7 +55,7 @@ export const VERSION = LATEST?.version ?? (() => {
   }
 })();
 
-/** 站内链接加上 base（/echo）。 */
+/** 为站内链接添加部署路径前缀。 */
 export function url(path: string): string {
   const base = import.meta.env.BASE_URL.replace(/\/$/, "");
   return `${base}${path.startsWith("/") ? path : `/${path}`}`;

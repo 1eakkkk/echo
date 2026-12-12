@@ -35,6 +35,8 @@ jobs:
         working-directory: website
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          ECHO_SITE_URL: https://mystic-stars.github.io
+          ECHO_SITE_BASE: /echo
       - uses: actions/upload-pages-artifact@v3
         with:
           path: website/dist

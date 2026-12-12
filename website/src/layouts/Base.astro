@@ -30,13 +30,17 @@ const there = `${site}${url(altPath ?? dicts[other].path)}`;
     <meta name="theme-color" content="#191817" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/svg+xml" href={url("/favicon.svg")} />
     <link rel="canonical" href={here} />
-    <link rel="alternate" hreflang={t.htmlLang} href={here} />
-    <link rel="alternate" hreflang={dicts[other].htmlLang} href={there} />
-    <link rel="alternate" hreflang="x-default" href={`${site}${url("/")}`} />
+    {site && (
+      <>
+        <link rel="alternate" hreflang={t.htmlLang} href={here} />
+        <link rel="alternate" hreflang={dicts[other].htmlLang} href={there} />
+        <link rel="alternate" hreflang="x-default" href={`${site}${url("/")}`} />
+      </>
+    )}
     <meta property="og:type" content="website" />
     <meta property="og:title" content={title ?? t.meta.title} />
     <meta property="og:description" content={description ?? t.meta.description} />
-    <meta property="og:url" content={here} />
+    {site && <meta property="og:url" content={here} />}
     <meta name="twitter:card" content="summary" />
     <!-- 主题和强调色在首帧之前确定，避免闪烁 -->
     <script is:inline>

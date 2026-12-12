@@ -1,10 +1,9 @@
 // @ts-check
 import { defineConfig } from "astro/config";
 
-// 部署到 GitHub Pages：https://mystic-stars.github.io/echo/
 export default defineConfig({
-  site: "https://mystic-stars.github.io",
-  base: "/echo",
+  site: process.env.ECHO_SITE_URL || undefined,
+  base: process.env.ECHO_SITE_BASE || "/",
   trailingSlash: "ignore",
   devToolbar: { enabled: false },
   build: { inlineStylesheets: "auto" },
