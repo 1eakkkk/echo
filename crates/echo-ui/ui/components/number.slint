@@ -2,6 +2,8 @@
 
 import { Theme, TextStyle } from "../theme.slint";
 import { Label } from "basics.slint";
+import { Icons } from "icons.slint";
+import { IconButton } from "button.slint";
 
 /// 大数字：每位数字占固定宽度（不依赖字体的 tabular figures），从旧值滚动到新值 400ms，数字不会左右跳动。
 /// 支持千分位和 0–2 位小数；单位等文字请在旁边另放 Label。
@@ -134,10 +136,18 @@ export component TabularNumber {
 export component PageHeader {
     in property <string> title;
     in property <string> subtitle;
+    in property <string> back-label;
+    callback back();
 
     HorizontalLayout {
         spacing: Theme.space-16;
         cross-axis-alignment: center;
+
+        if root.back-label != "": IconButton {
+            icon: Icons.chevron-left;
+            tooltip: "返回" + root.back-label + "   Esc";
+            clicked => { root.back(); }
+        }
 
         VerticalLayout {
             horizontal-stretch: 1;

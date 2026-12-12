@@ -13,13 +13,178 @@ export struct AppChoice {
     initial: string,
 }
 
-/// 设置行：左边标题 + 说明，右边放控件（子元素）。行高 56。
+/// 常驻分类栏。Tab 聚焦后可以通过上下键切换。
+export component SettingsNav {
+    in-out property <int> current;
+    property <[string]> labels: ["外观与通用", "记录", "隐私与数据", "关于 Echo", "开发者"];
+    property <[image]> icons: [Icons.sun, Icons.clock, Icons.eye, Icons.info, Icons.code];
+    accessible-role: tab-list;
+    height: root.labels.length * 44px - 4px;
+
+    VerticalLayout {
+        spacing: Theme.space-4;
+        for label[i] in root.labels: tab := Rectangle {
+            property <bool> selected: i == root.current;
+            accessible-role: AccessibleRole.tab;
+            accessible-label: label;
+            accessible-item-selected: self.selected;
+            accessible-action-default => { root.current = i; }
+            height: 40px;
+            border-radius: Theme.radius-md;
+            background: hit.pressed ? Theme.surface-pressed : tab.selected ? Theme.surface-2
+                : hit.has-hover ? Theme.surface-hover : Theme.transparent;
+            animate background { duration: Theme.dur-micro; }
+            HorizontalLayout {
+                padding-left: Theme.space-12;
+                padding-right: Theme.space-8;
+                spacing: Theme.space-8;
+                cross-axis-alignment: center;
+                Icon {
+                    source: root.icons[i];
+                    size: 18px;
+                    color: tab.selected ? Theme.accent-strong : Theme.text-2;
+                }
+                Label {
+                    text: label;
+                    style: tab.selected ? Theme.body-strong : Theme.body;
+                    color: tab.selected || hit.has-hover ? Theme.text : Theme.text-2;
+                }
+            }
+            hit := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.current = i; }
+            }
+        }
+    }
+    keys := KeyboardFocus {
+        arrow(delta) => {
+            root.current = clamp(root.current + delta, 0, root.labels.length - 1);
+            true
+        }
+    }
+    FocusRing { show: keys.show-ring; radius: Theme.radius-sm; }
+}
+
+/// 用同一幅缩略图展示两种配色，跟随系统时拼接左右两半。
+component MiniWindow inherits Rectangle {
+    in property <bool> dark;
+    property <color> ink: dark ? Theme.canvas-light : Theme.canvas-dark;
+    background: dark ? Theme.canvas-dark : Theme.canvas-light;
+    Rectangle {
+        x: 0;
+        width: 24%;
+        background: root.ink.transparentize(0.94);
+        for i in 3: Rectangle {
+            x: parent.width * 0.20;
+            y: 15px + i * 14px;
+            width: 60%;
+            height: 6px;
+            border-radius: 3px;
+            background: i == 0 ? Theme.accent : root.ink.transparentize(0.83);
+        }
+    }
+    Rectangle {
+        x: parent.width * 0.32;
+        y: 14px;
+        height: 6px;
+        width: 30%;
+        border-radius: 3px;
+        background: root.ink.transparentize(0.3);
+    }
+    HorizontalLayout {
+        x: parent.width * 0.32;
+        y: 28px;
+        height: parent.height - 40px;
+        width: 60%;
+        spacing: 5px;
+        for level[i] in [0.42, 0.68, 0.55, 0.87, 0.7, 1.0, 0.61]: Rectangle {
+            Rectangle {
+                height: parent.height * level;
+                y: parent.height - self.height;
+                border-radius: 3px;
+                background: i == 5 ? Theme.accent : Theme.accent.transparentize(0.62);
+            }
+        }
+    }
+}
+
+export component ThemeChoice {
+    in property <string> title;
+    in property <int> mode;
+    in property <bool> selected;
+    callback choose();
+
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    height: 122px;
+    accessible-role: radio-button;
+    accessible-label: root.title;
+    accessible-checkable: true;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.choose(); }
+
+    Rectangle {
+        y: hit.pressed ? 2px : 0px;
+        height: 86px;
+        border-radius: Theme.radius-md;
+        border-width: 2px;
+        border-color: root.selected ? Theme.accent : hit.has-hover ? Theme.border-strong : Theme.border;
+        background: root.selected ? Theme.accent-soft : Theme.surface-2;
+        animate border-color, background { duration: Theme.dur-micro; }
+        animate y { duration: Theme.move-fast; easing: Theme.ease; }
+        frame := Rectangle {
+            x: 8px;
+            y: 8px;
+            width: parent.width - 16px;
+            height: parent.height - 16px;
+            clip: true;
+            border-radius: Theme.radius-sm;
+            MiniWindow { dark: root.mode == 1; }
+            if root.mode == 2: Rectangle {
+                x: parent.width * 0.50;
+                width: 50%;
+                clip: true;
+                MiniWindow { x: -parent.width; width: frame.width; dark: true; }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        y: 92px;
+        height: 30px;
+        alignment: center;
+        cross-axis-alignment: center;
+        spacing: Theme.space-8;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: root.selected ? Theme.accent : Theme.transparent;
+            border-width: 1px;
+            border-color: root.selected ? Theme.accent : Theme.border-strong;
+            if root.selected: Icon { source: Icons.check; size: 12px; color: Theme.on-accent; }
+        }
+        Label {
+            text: root.title;
+            style: Theme.body-strong;
+            color: root.selected ? Theme.text : Theme.text-2;
+        }
+    }
+    hit := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.choose(); }
+    }
+    keys := KeyboardFocus { activated => { root.choose(); } }
+    FocusRing { show: keys.show-ring; }
+}
+
+/// 设置行：左边标题 + 说明，右边放控件（子元素）。最小行高 64。
 export component SettingRow {
     in property <string> title;
     in property <string> description;
     in property <bool> description-danger;
 
-    min-height: 56px;
+    min-height: 64px;
 
     HorizontalLayout {
         spacing: Theme.space-16;
@@ -30,7 +195,8 @@ export component SettingRow {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            Label { text: root.title; style: Theme.body; }
+            spacing: 2px;
+            Label { text: root.title; style: Theme.body-strong; }
             if root.description != "": Label {
                 text: root.description;
                 style: Theme.caption;
@@ -50,8 +216,8 @@ export component AccentSwatch {
 
     property <color> fill: Theme.dark ? Theme.accent-presets[root.index].accent-dark : Theme.accent-presets[root.index].accent;
 
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
 
     accessible-role: radio-button;
     accessible-label: root.name;
@@ -67,7 +233,7 @@ export component AccentSwatch {
     }
 
     Rectangle {
-        x: root.selected ? 4px : 2px;
+        x: ta.pressed ? 5px : root.selected ? 4px : ta.has-hover ? 0px : 2px;
         y: self.x;
         width: parent.width - 2 * self.x;
         height: self.width;

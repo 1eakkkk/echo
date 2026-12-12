@@ -182,7 +182,7 @@ fn render(a: &RenderArgs) -> i32 {
     theme.set_font_family(family.into());
     theme.set_dark(a.dark);
     theme.set_accent_preset(a.accent.index() as i32);
-    theme.set_reduce_motion(true);
+    theme.set_system_reduce_motion(true);
     let models: Vec<_> = list.into_iter().map(cards::to_slint).collect();
     ui.set_cards(ModelRc::from(Rc::new(VecModel::from(models))));
 

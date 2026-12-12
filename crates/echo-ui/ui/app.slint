@@ -5,7 +5,7 @@
 
 import { Theme, Layout } from "theme.slint";
 import { Page, Router } from "router.slint";
-import { Label, NavItem, TitleBar, Chrome, Icons, TooltipLayer, TooltipState, Divider, VDivider } from "components.slint";
+import { NavItem, TitleBar, Chrome, Icons, TooltipLayer, TooltipState, Divider, VDivider } from "components.slint";
 import { HomePage, HomeData } from "pages/home.slint";
 import { ScreenPage, ScreenData } from "pages/screen.slint";
 import { KeyboardPage, KeyboardData } from "pages/keyboard.slint";
@@ -13,9 +13,11 @@ import { NotificationsPage, NotificationsData } from "pages/notifications.slint"
 import { SettingsPage, SettingsData } from "pages/settings.slint";
 import { ReportPage, ReportData, ReportRenderWindow } from "pages/report.slint";
 import { AchievementPage, AchievementData, AchievementCelebration } from "pages/achievement.slint";
+import { DeveloperData } from "pages/developer.slint";
+import { CelebrateCard } from "components/celebrate-card.slint";
 import { BirthdayData } from "components/celebrate-birthday.slint";
 
-export { Theme, Layout, Page, Router, Chrome, TooltipState }
+export { Theme, DeveloperData, Layout, Page, Router, Chrome, TooltipState }
 export { HomeData, ScreenData, KeyboardData, NotificationsData, SettingsData }
 // 报告页的数据；ReportRenderWindow 给 `--render-report` 子进程离屏出图用
 export { ReportData, ReportRenderWindow }
@@ -24,40 +26,21 @@ export { AchievementData, BirthdayData }
 // 仪式卡片小窗（`--card` 子进程）
 export { CardWindow } from "card/card.slint";
 
+/// 固定图标栏，页面名称和快捷键在悬停时显示。
 component Sidebar inherits Rectangle {
     background: Theme.bg-sidebar;
     width: Theme.sidebar-width;
 
     VerticalLayout {
-        padding-left: Theme.space-12;
-        padding-right: Theme.space-12;
-        padding-bottom: Theme.space-12;
+        padding-left: Theme.space-8;
+        padding-right: Theme.space-8;
+        padding-bottom: Theme.space-8;
         spacing: 0;
 
-        // Logo + 字标。顶部 40px 属于拖动区（见 TitleBar 的说明）
-        HorizontalLayout {
-            height: 64px;
-            padding-left: 6px;
-            spacing: 10px;
-            cross-axis-alignment: center;
-
-            Image {
-                width: 32px;
-                height: 32px;
-                source: @image-url("../../../assets/logo.svg");
-                accessible-role: none;
-            }
-            Label {
-                text: "Echo";
-                font-size: 16px;
-                font-weight: Theme.weight-semibold;
-            }
-        }
-
-        Rectangle { height: Theme.space-8; }
+        Rectangle { height: Theme.space-16; }
 
         VerticalLayout {
-            spacing: 2px;
+            spacing: Theme.space-4;
             NavItem {
                 icon: Icons.house;
                 text: "主页";
@@ -92,7 +75,11 @@ component Sidebar inherits Rectangle {
 
         Rectangle { vertical-stretch: 1; }
 
-        Divider { }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            Divider { }
+        }
         Rectangle { height: Theme.space-8; }
 
         NavItem {
@@ -108,8 +95,11 @@ component Sidebar inherits Rectangle {
 /// 页面容器：切到它时淡入并上移 8px（系统关闭动画效果时只淡入），离开时立即隐藏。
 component PageHost {
     in property <bool> active;
+    width: 100%;
+    height: 100%;
 
-    content := Rectangle {
+    // 让当前页面填满内容区，不按滚动视图的最小尺寸居中。
+    content := VerticalLayout {
         y: Theme.page-shift;
         width: root.width;
         height: root.height;
@@ -173,20 +163,20 @@ export component AppWindow inherits Window {
             reject
         }
 
-        HorizontalLayout {
+        VerticalLayout {
             spacing: 0;
+            TitleBar {
+                detail: DeveloperData.show-size ? DeveloperData.dimensions : "";
+            }
 
-            Sidebar { }
-            VDivider { }
-
-            VerticalLayout {
-                horizontal-stretch: 1;
+            HorizontalLayout {
+                vertical-stretch: 1;
                 spacing: 0;
-
-                TitleBar { }
+                Sidebar { }
+                VDivider { }
 
                 Rectangle {
-                    vertical-stretch: 1;
+                    horizontal-stretch: 1;
                     clip: true;
 
                     PageHost {
@@ -220,6 +210,14 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    if DeveloperData.preview: CelebrateCard {
+        width: root.width;
+        height: root.height;
+        name: "初次回响";
+        description: "开发者预览 · 第一次打开 Echo";
+        accepted => { DeveloperData.preview = false; }
     }
 
     AchievementCelebration {

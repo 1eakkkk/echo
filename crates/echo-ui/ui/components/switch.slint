@@ -14,8 +14,8 @@ export component Switch {
     in property <string> accessible-name;
     callback toggled(checked: bool);
 
-    width: 36px;
-    height: 20px;
+    width: 40px;
+    height: 24px;
     opacity: root.enabled ? 1 : Theme.disabled-opacity;
 
     accessible-role: switch;
@@ -42,10 +42,10 @@ export component Switch {
     knob := Rectangle {
         // 按下时圆点稍微拉长，松开回弹（仍是减速曲线，不弹跳）
         property <length> stretch: ta.pressed && root.enabled ? 4px : 0px;
-        width: 16px + self.stretch;
-        height: 16px;
-        y: 2px;
-        x: root.checked ? root.width - self.width - 2px : 2px;
+        width: 18px + self.stretch;
+        height: 18px;
+        y: 3px;
+        x: root.checked ? root.width - self.width - 3px : 3px;
         border-radius: self.height / 2;
         background: Theme.white;
         drop-shadow-offset-y: 1px;
@@ -86,10 +86,10 @@ export component SegmentedControl {
     in property <bool> enabled: true;
     callback changed(index: int);
 
-    property <length> pad: 2px;
+    property <length> pad: 3px;
 
     width: root.items.length * root.segment-width + 2 * root.pad;
-    height: Theme.control-height;
+    height: Theme.control-height + 2px;
     opacity: root.enabled ? 1 : Theme.disabled-opacity;
 
     accessible-role: tab-list;
@@ -109,13 +109,15 @@ export component SegmentedControl {
         x: root.pad + max(0, root.current-index) * root.segment-width;
         y: root.pad;
         width: root.segment-width;
-        height: root.height - 2 * root.pad;
+        height: root.height - 2 * root.pad - 2px;
         visible: root.current-index >= 0 && root.current-index < root.items.length;
-        border-radius: Theme.radius-sm;
+        border-radius: Theme.radius-md - 2px;
         background: Theme.raised;
-        drop-shadow-offset-y: Theme.shadow-card.y;
-        drop-shadow-blur: Theme.shadow-card.blur;
-        drop-shadow-color: Theme.shadow-card.color;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-blur: 0px;
+        drop-shadow-color: Theme.border-strong;
         animate x { duration: Theme.move-state; easing: Theme.ease; }
     }
 
@@ -139,7 +141,7 @@ export component SegmentedControl {
 
         Label {
             width: parent.width;
-            height: parent.height;
+            height: parent.height - 2px;
             horizontal-alignment: center;
             text: item;
             style: i == root.current-index ? Theme.body-strong : Theme.body;

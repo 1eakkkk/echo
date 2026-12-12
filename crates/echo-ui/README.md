@@ -67,19 +67,29 @@ src/fonts.rs          嵌入字体注册（HarmonyOS Sans SC 齐全才用，否�
 | `Switch` | `checked`、`toggled(bool)`，150ms |
 | `SegmentedControl` | `items: ["日", "周"]`、`current-index`、`changed(int)`，滑块 200ms |
 | `Dropdown` | `items`、`current-index`、`placeholder`、`selected(int)` |
-| `Card` | `title`、`action-text` + `action-clicked()`、`compact`，内部竖排子元素 |
+| `Card` | `title`、`action-text` + `action-clicked()`、`compact`、`flat`（无框分区），内部竖排子元素 |
 | `ProgressBar` | `value`（0–1）、`color` |
 | `Chip` | `text`、`icon`、`tone: ChipTone.*` |
 | `Keycap` | 键帽样式的按键名 |
 | `Tooltip` | 放在任意元素里：`Tooltip { text: "..."; active: area.has-hover; }`，300ms 延迟、反色 |
 | `ScrollView` | 页面滚动容器，自带竖排布局；`spacing`、`inset-top/bottom/x`、`max-content-width`；6px 滚动条只在悬停 / 滚动时出现 |
-| `PageHeader` | 页面标题 `title` + `subtitle`，右侧可放子元素 |
+| `PageHeader` | 页面标题 `title` + `subtitle`，二级页提供 `back-label` 与 `back()`，右侧可放子元素 |
 | `TabularNumber` | 大数字：`value`、`decimals`、`group-thousands`、`style`；逐位定宽，变化时 400ms 滚动 |
 | `Bobo` | `pose: BoboPose.*`、`size`、`idle-animation`（4–6 秒眨眼）、`interactive`（点击弹跳） |
 | `EmptyState` | 波波 + 标题 + 说明 + 可选按钮（`action-text` / `action()`） |
 | `NavItem` / `TitleBar` | 侧边栏项、标题栏（框架内部使用） |
 
-快捷键：Ctrl+1…4 切换四个页面，Ctrl+, 打开设置。窗口宽度 < 1080 时 `Layout.compact` 为 true（`Layout.grid-columns` 从 3 变 2）。
+## 导航与调试
+
+- `Ctrl+1…4` 切换主页面，`Ctrl+,` 打开设置。主导航固定为 64 个逻辑像素，悬停可查看页面名与快捷键。设置分类栏常驻，右侧内容独立滚动。
+- 页面根据 `Layout.content-width` 布局。扣除侧栏、分隔线和页边距后不足 880 时，`Layout.compact` 为 true。
+- 在「设置 → 开发者」打开本次会话的调试工具。可刷新后台与数据库状态、复制诊断摘要、打开日志或数据目录、显示布局尺寸、模拟减少动态效果、预览成就动画。关闭开发者模式会撤销临时预览。复制内容不包括路径、应用名或使用记录。
+
+调试构建支持离屏截图。建议将 `ECHO_DATA_DIR` 指向测试目录。以下命令输出深色小窗口截图。
+
+```powershell
+.\target\debug\Echo.exe --snapshot target\ui-preview --size 960x640 --dark --pages settings,settings-record,settings-privacy,settings-about,developer
+```
 
 ## 体积
 

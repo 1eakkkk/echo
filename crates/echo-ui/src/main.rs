@@ -13,6 +13,8 @@ mod pages;
 mod placement;
 mod protocol;
 mod single_instance;
+#[cfg(debug_assertions)]
+mod snapshot;
 mod theme;
 mod ui_state;
 mod window;
@@ -29,6 +31,12 @@ use generated::*;
 fn main() {
     // 报告出图子进程（S5）：不占单实例锁、不开窗口，用软件渲染器画完 PNG 就退出
     if let Some(code) = pages::report::render::run_if_requested() {
+        std::process::exit(code);
+    }
+
+    // 开发用的离屏截图（只在 debug 构建里）
+    #[cfg(debug_assertions)]
+    if let Some(code) = snapshot::run_if_requested() {
         std::process::exit(code);
     }
 

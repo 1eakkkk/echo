@@ -316,7 +316,7 @@ fn total(r: &Report) -> Card {
 
 fn apps(r: &Report) -> Card {
     let mut c = Card::new(Kind::Apps, "最爱应用");
-    c.lead = format!("{}最常打开的是", r.kind.noun());
+    c.lead = format!("{}使用时间最长的是", r.kind.noun());
     let top_share = r.top_apps.first().map_or(0.0, |a| a.share);
     match (r.top_apps.first(), r.top_app_names.first()) {
         (Some(a), Some(name)) => {

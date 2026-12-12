@@ -23,8 +23,8 @@ component ReportFrame inherits Rectangle {
     border-radius: Theme.radius-xl;
 
     VerticalLayout {
-        padding-left: Theme.space-32;
-        padding-right: Theme.space-32;
+        padding-left: clamp((root.width - 296px) / 2, Theme.space-16, Theme.space-32);
+        padding-right: self.padding-left;
         padding-top: Theme.space-24;
         padding-bottom: Theme.space-24;
         spacing: 0;
@@ -106,7 +106,7 @@ export component ReportCard {
     /// 图表入场进度 0–1
     in property <float> grow: 1;
 
-    width: 360px;
+    preferred-width: 360px;
     height: 640px;
 
     property <ReportCardData> c: root.card;
@@ -140,6 +140,8 @@ export component ReportCard {
             Label {
                 text: root.c.hero-text;
                 style: Theme.title;
+                // 周报的跨月日期也在同一行显示。
+                font-size: root.kind == ReportCardKind.cover ? 24px : Theme.title.size;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
@@ -193,8 +195,9 @@ export component ReportCard {
             Label { text: root.c.hero-text; style: Theme.title; overflow: elide; }
             Rectangle { height: Theme.space-4; }
             Label { text: root.c.detail; style: Theme.body; color: Theme.text-2; overflow: elide; }
-            Spacer { }
+            Rectangle { height: Theme.space-48; }
             ReportAppRows { rows: root.c.rows; grow: root.grow; }
+            Spacer { }
             if root.c.note != "": Rectangle { height: Theme.space-24; }
             if root.c.note != "": Note { text: root.c.note; }
         }

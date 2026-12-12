@@ -15,7 +15,7 @@ use echo_core::ipc::{PauseFor, Request, Response};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::app::AppCtx;
-use crate::{AppChoice, AppWindow, ExcludedApp, Page, SettingsData, theme};
+use crate::{AppChoice, AppWindow, DeveloperData, ExcludedApp, Page, SettingsData, theme};
 
 /// 离开判定可选的分钟数（与 settings.slint 的 `idle-options` 一致）。
 const IDLE_OPTIONS: [u32; 5] = [3, 5, 10, 15, 30];
@@ -45,6 +45,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     load_from_config(ui, ctx);
     refresh_autostart(ui);
 
+    setup_developer(ui, ctx);
     setup_appearance(ui, ctx);
     setup_record(ui, ctx, &state);
     setup_privacy(ui, ctx, &state);
@@ -67,6 +68,58 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
             refresh_status(&ui, &c);
             refresh_autostart(&ui);
         }
+    });
+}
+
+/// 仅按需读取元信息。开发者模式不写 config.toml，也不向 daemon 发送控制指令。
+fn setup_developer(ui: &AppWindow, ctx: &Rc<AppCtx>) {
+    let dev = ui.global::<DeveloperData>();
+    let build = if cfg!(debug_assertions) {
+        "调试版"
+    } else {
+        "发布版"
+    };
+    dev.set_build(format!("{build} · {}", std::env::consts::ARCH).into());
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    dev.on_refresh(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let dev = ui.global::<DeveloperData>();
+        if !dev.get_enabled() {
+            return;
+        }
+        refresh_status(&ui, &c);
+        let database = c.with_db(Db::schema_version);
+        let text = match database {
+            Some(Ok(version)) => format!("数据库结构 v{version}"),
+            Some(Err(_)) => "无法读取数据库版本".to_owned(),
+            None => "数据库尚未创建或无法打开".to_owned(),
+        };
+        dev.set_database(text.into());
+        dev.set_folder_error(Default::default());
+    });
+
+    let weak = ui.as_weak();
+    dev.on_open_folder(move |logs| {
+        let Some(ui) = weak.upgrade() else { return };
+        let dev = ui.global::<DeveloperData>();
+        if !dev.get_enabled() {
+            return;
+        }
+        let dir = if logs {
+            echo_core::paths::logs_dir()
+        } else {
+            echo_core::paths::data_dir()
+        };
+        let message = match dir {
+            Ok(path) if path.is_dir() => {
+                match std::process::Command::new("explorer.exe").arg(path).spawn() {
+                    Ok(_) => "",
+                    Err(_) => "无法打开资源管理器",
+                }
+            }
+            _ => "目录不存在或无法访问",
+        };
+        dev.set_folder_error(message.into());
     });
 }
 

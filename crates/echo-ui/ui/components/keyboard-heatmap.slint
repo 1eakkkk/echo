@@ -34,7 +34,7 @@ export component KeyboardHeatmap {
     property <float> width-full: 22.5;
     property <float> height-u: 6.25;
     /// 1u 的上限，宽屏时键盘不会大得发虚
-    property <length> max-unit: 46px;
+    property <length> max-unit: 60px;
     /// 带小键盘时 1u 至少这么宽，否则隐藏小键盘
     property <length> min-unit-numpad: 34px;
     property <length> gap: Theme.space-4;
@@ -51,8 +51,10 @@ export component KeyboardHeatmap {
     accessible-role: AccessibleRole.groupbox;
     accessible-label: "按键热力图";
 
-    for key in root.keys: Rectangle {
+    for key in root.keys: key-rect := Rectangle {
         property <int> level: root.grow > 0 ? key.level : 0;
+        property <color> face: Theme.heat-color(self.level);
+        property <length> lip: 3px;
 
         visible: !key.numpad || root.show-numpad;
         x: root.offset-x + key.x * root.unit;
@@ -60,32 +62,43 @@ export component KeyboardHeatmap {
         width: key.w * root.unit - root.gap;
         height: key.h * root.unit - root.gap;
 
-        border-radius: Theme.radius-xs;
-        background: Theme.heat-color(self.level);
-        border-width: 1px;
-        border-color: ta.has-hover ? Theme.text-3
-            : self.level == 0 ? Theme.border
-            : Theme.transparent;
-        animate background { duration: Theme.dur-number; easing: Theme.ease; }
-        animate border-color { duration: Theme.dur-micro; easing: Theme.ease; }
-
         accessible-role: AccessibleRole.text;
         accessible-label: key.tip;
 
-        Text {
-            x: Theme.space-4;
-            width: parent.width - 2 * Theme.space-4;
-            height: parent.height;
-            text: key.label;
-            font-size: Theme.caption.size;
-            font-weight: Theme.weight-medium;
-            color: parent.level >= 3 ? Theme.on-accent
-                : parent.level == 0 ? Theme.text-3
-                : Theme.text;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            overflow: elide;
-            animate color { duration: Theme.dur-number; easing: Theme.ease; }
+        // 键帽：下沿 3px 的底唇（同色深一档），像一颗真的按键；悬停时按下去
+        Rectangle {
+            y: parent.lip;
+            height: parent.height - parent.lip;
+            border-radius: Theme.radius-sm;
+            background: parent.level == 0 ? Theme.border-strong : parent.face.darker(Theme.dark ? 0.3 : 0.16);
+            animate background { duration: Theme.dur-number; easing: Theme.ease; }
+        }
+        cap := Rectangle {
+            y: ta.has-hover ? parent.lip - 1px : 0px;
+            height: parent.height - parent.lip;
+            border-radius: Theme.radius-sm;
+            background: parent.level == 0 ? Theme.surface : parent.face;
+            border-width: parent.level == 0 ? 1px : 0px;
+            border-color: Theme.border-strong;
+            animate background { duration: Theme.dur-number; easing: Theme.ease; }
+            animate y { duration: 60ms; easing: Theme.ease; }
+
+            Text {
+                x: 1px;
+                width: parent.width - 2px;
+                height: parent.height;
+                text: key.label;
+                font-size: key.w <= 1 && self.width < 40px ? 10px : Theme.caption.size;
+                font-weight: Theme.weight-semibold;
+                color: cap.parent-level >= 3 ? Theme.on-accent
+                    : cap.parent-level == 0 ? Theme.text-2
+                    : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+                animate color { duration: Theme.dur-number; easing: Theme.ease; }
+            }
+            property <int> parent-level: key-rect.level;
         }
 
         ta := TouchArea { }
@@ -117,7 +130,7 @@ export component KeyboardHeatLegend {
             Rectangle {
                 width: root.swatch;
                 height: root.swatch;
-                border-radius: Theme.radius-xs;
+                border-radius: 3px;
                 background: Theme.heat-color(level);
                 border-width: level == 0 ? 1px : 0px;
                 border-color: Theme.border;

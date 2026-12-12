@@ -1,14 +1,14 @@
 // 主页（DESIGN.md 11.1）。数据和回调放在 `HomeData`，Rust 侧在 src/pages/home.rs 的 `setup()` 里接线。
 //
-// 自上而下：问候区（波波 + 今日一句）→ 今日屏幕时间（大数字 + 环比 + 24 小时色带）→ 三张统计卡 →
+// 自上而下：问候区（波波 + 今日一句）→ 今日屏幕时间（大数字 + 环比 + 24 小时色带）→ 输入统计栏 →
 // 最常用应用 + 本周 → 入口卡片（有内容时才显示）。今天还没有数据时显示空状态。
-// 窗口宽 < 1080（Layout.compact）时卡片用紧凑内边距，「最常用应用」和「本周」改为上下排列。
+// 正文宽 < 880（Layout.compact）时卡片用紧凑内边距，「最常用应用」和「本周」改为上下排列。
 
 import { Theme, Layout } from "../theme.slint";
 import { Page, Router } from "../router.slint";
-import { ScrollView, EmptyState, Card, Chip, Icons, Label, BoboPose } from "../components.slint";
+import { ScrollView, EmptyState, Card, EntryCard, Callout, Chip, Button, ButtonKind, Icons, Label, VDivider, BoboPose } from "../components.slint";
 import { HomeTimelineSegment, HomeWeekDay, HomeAppRow, TimelineBand, WeekBars, AppRankRow } from "../components/home-charts.slint";
-import { Greeting, ScreenTimeValue, StatCard, EntryCard } from "../components/home-cards.slint";
+import { Greeting, ScreenTimeValue, StatCard } from "../components/home-cards.slint";
 
 /// 主页的数据与回调（Rust：`ui.global::<HomeData>()`）。
 export global HomeData {
@@ -69,8 +69,8 @@ component TopAppsCard inherits Card {
     title: "最常用应用";
     action-text: "查看全部";
     action-clicked => { Router.go(Page.screen); }
-    compact: Layout.compact;
-    spacing: Theme.space-16;
+    flat: true;
+    spacing: Theme.space-12;
     horizontal-stretch: 3;
     preferred-width: 0px;
 
@@ -85,8 +85,8 @@ component WeekCard inherits Card {
     in property <float> grow;
 
     title: "本周";
-    compact: Layout.compact;
-    spacing: Theme.space-16;
+    flat: true;
+    spacing: Theme.space-12;
     horizontal-stretch: 2;
     preferred-width: 0px;
 
@@ -131,6 +131,18 @@ export component HomePage {
             start-daemon => { HomeData.start-daemon(); }
         }
 
+        if !HomeData.daemon-running: Callout {
+            icon: Icons.pause;
+            text: "后台记录没有在运行";
+            detail: "启动后，Echo 会继续安静地记下你和电脑的每一天";
+            Button {
+                kind: ButtonKind.primary;
+                text: HomeData.daemon-starting ? "正在启动…" : "启动记录";
+                enabled: !HomeData.daemon-starting;
+                clicked => { HomeData.start-daemon(); }
+            }
+        }
+
         if !HomeData.loading && !HomeData.has-data: EmptyState {
             title: "今天的故事刚刚开始";
             message: HomeData.daemon-running
@@ -139,12 +151,13 @@ export component HomePage {
             animate: root.active;
         }
 
+        // 主角：今日屏幕时间。无框分区（Notion 式），和下面的卡片拉开层次
         if !HomeData.loading && HomeData.has-data: Card {
             title: "今日屏幕时间";
             action-text: "查看详情";
             action-clicked => { Router.go(Page.screen); }
-            compact: Layout.compact;
-            spacing: Theme.space-16;
+            flat: true;
+            spacing: Theme.space-12;
 
             HorizontalLayout {
                 spacing: Theme.space-16;
@@ -169,41 +182,48 @@ export component HomePage {
             }
         }
 
-        if !HomeData.loading && HomeData.has-data: HorizontalLayout {
-            spacing: Theme.space-16;
+        if !HomeData.loading && HomeData.has-data: Rectangle {
+            background: Theme.surface-2;
+            border-radius: Theme.radius-lg;
+            HorizontalLayout {
+                padding: Layout.compact ? Theme.space-16 : Theme.space-20;
+                spacing: Layout.compact ? Theme.space-16 : Theme.space-24;
 
-            StatCard {
-                compact: Layout.compact;
-                icon: Icons.keyboard;
-                label: "按键";
-                value: HomeData.keys;
-                unit: "次";
-                hint: HomeData.key-hint;
-                grow: root.grow;
-            }
-            StatCard {
-                compact: Layout.compact;
-                icon: Icons.mouse-pointer-click;
-                label: "点击";
-                value: HomeData.clicks;
-                unit: "次";
-                hint: HomeData.click-hint;
-                grow: root.grow;
-            }
-            StatCard {
-                compact: Layout.compact;
-                icon: Icons.route;
-                label: "鼠标里程";
-                value: HomeData.mileage;
-                decimals: HomeData.mileage-decimals;
-                unit: HomeData.mileage-unit;
-                hint: HomeData.mileage-hint;
-                grow: root.grow;
+                StatCard {
+                    icon: Icons.keyboard;
+                    tint: Theme.data[2];
+                    label: "按键";
+                    value: HomeData.keys;
+                    unit: "次";
+                    hint: HomeData.key-hint;
+                    grow: root.grow;
+                }
+                VDivider { }
+                StatCard {
+                    icon: Icons.mouse-pointer-click;
+                    tint: Theme.data[1];
+                    label: "点击";
+                    value: HomeData.clicks;
+                    unit: "次";
+                    hint: HomeData.click-hint;
+                    grow: root.grow;
+                }
+                VDivider { }
+                StatCard {
+                    icon: Icons.route;
+                    tint: Theme.data[0];
+                    label: "鼠标里程";
+                    value: HomeData.mileage;
+                    decimals: HomeData.mileage-decimals;
+                    unit: HomeData.mileage-unit;
+                    hint: HomeData.mileage-hint;
+                    grow: root.grow;
+                }
             }
         }
 
         if !HomeData.loading && HomeData.has-data && !Layout.compact: HorizontalLayout {
-            spacing: Theme.space-16;
+            spacing: Theme.space-32;
             TopAppsCard { grow: root.grow; }
             WeekCard { grow: root.grow; }
         }

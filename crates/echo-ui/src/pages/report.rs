@@ -8,7 +8,7 @@ mod cards;
 mod data;
 mod export;
 mod period;
-mod png_out;
+pub(crate) mod png_out;
 pub mod render;
 mod view;
 mod view_charts;

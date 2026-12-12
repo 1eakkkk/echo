@@ -1,6 +1,6 @@
 // 成就徽章（PRODUCT 2.6 / DESIGN 4）：圆形底 + Lucide 线性图标，精确矢量，不发光、不用填充彩色图标。
 //
-// 已解锁：accent-soft 底 + accent-strong 图标；未解锁：surface-2 底 + text-3 图标 + 进度条；
+// 已解锁：实心强调色奖章 + 下沿深一档的底唇 + on-accent 图标；未解锁：灰色奖章 + text-3 图标 + 进度条；
 // 隐藏型未解锁：底上只写「???」。
 
 import { Theme } from "../theme.slint";
@@ -42,21 +42,35 @@ export component AchievementMedal {
     in property <AchievementBadgeData> badge;
     in property <length> size: 56px;
 
-    width: root.size;
-    height: root.size;
+    property <length> lip: max(3px, round(root.size / 18 / 1px) * 1px);
 
+    width: root.size;
+    height: root.size + root.lip;
+
+    // 底唇
     Rectangle {
-        border-radius: self.width / 2;
-        background: root.badge.unlocked ? Theme.accent-soft : Theme.surface-2;
-        border-width: 1px;
-        border-color: root.badge.unlocked ? Theme.transparent : Theme.border;
+        y: root.lip;
+        height: root.size;
+        border-radius: root.size / 2;
+        background: root.badge.unlocked ? Theme.accent-lip : Theme.border-strong;
+    }
+    Rectangle {
+        y: 0;
+        height: root.size;
+        border-radius: root.size / 2;
+        background: root.badge.unlocked ? Theme.accent : Theme.surface-2;
+        border-width: root.badge.unlocked ? 0px : 1px;
+        border-color: Theme.border-strong;
     }
     if !root.badge.masked: Icon {
+        y: (root.size - self.height) / 2;
         source: AchievementIcons.get(root.badge.icon);
         size: round(root.size * 0.43 / 1px) * 1px;
-        color: root.badge.unlocked ? Theme.accent-strong : Theme.text-3;
+        color: root.badge.unlocked ? Theme.on-accent : Theme.text-3;
     }
     if root.badge.masked: Label {
+        y: 0;
+        height: root.size;
         text: "???";
         style: root.size >= 64px ? Theme.heading : Theme.body-strong;
         color: Theme.text-3;
@@ -71,10 +85,11 @@ export component AchievementTile inherits Rectangle {
     in property <bool> selected;
     callback clicked();
 
-    background: ta.pressed ? Theme.surface-pressed : ta.has-hover ? Theme.surface-hover : Theme.surface;
+    background: root.selected ? Theme.accent-soft
+        : ta.pressed ? Theme.surface-pressed : ta.has-hover ? Theme.surface-hover : Theme.transparent;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: root.selected ? Theme.accent : Theme.border;
+    border-color: root.selected ? Theme.accent-line : Theme.transparent;
     animate background, border-color { duration: Theme.dur-micro; easing: Theme.ease; }
 
     accessible-role: button;
@@ -99,8 +114,8 @@ export component AchievementTile inherits Rectangle {
     }
 
     VerticalLayout {
-        padding: Theme.space-16;
-        spacing: Theme.space-12;
+        padding: Theme.space-12;
+        spacing: Theme.space-8;
         alignment: center;
 
         HorizontalLayout {
@@ -138,7 +153,8 @@ export component AchievementTile inherits Rectangle {
                     horizontal-stretch: 1;
                     ProgressBar {
                         value: root.badge.progress;
-                        color: Theme.text-3;
+                        color: Theme.accent;
+                        track: Theme.surface-2;
                     }
                 }
                 Label {

@@ -57,7 +57,7 @@ pub fn apply(ui: &AppWindow, appearance: &Appearance) {
     theme.set_accent_preset(appearance.accent.index() as i32);
     let dark = resolve_dark(appearance.theme);
     theme.set_dark(dark);
-    theme.set_reduce_motion(system_reduce_motion());
+    theme.set_system_reduce_motion(system_reduce_motion());
     window::set_dark_frame(dark);
 }
 

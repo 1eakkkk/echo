@@ -7,7 +7,7 @@
 
 import { Theme } from "../theme.slint";
 import { Page, Router } from "../router.slint";
-import { ScrollView, PageHeader, EmptyState, Card, Button, ButtonKind, Icons, Label, ProgressBar, BoboPose } from "../components.slint";
+import { ScrollView, PageHeader, EmptyState, Card, Label, ProgressBar, BoboPose } from "../components.slint";
 import { AchievementBadgeData, AchievementGroupData, AchievementMedal, AchievementTile } from "../components/achievement-badge.slint";
 import { CelebrateCard } from "../components/celebrate-card.slint";
 
@@ -111,7 +111,7 @@ component BadgeGroup {
                 Label {
                     text: root.group.caption;
                     style: Theme.caption;
-                    color: Theme.text-3;
+                    color: Theme.text-2;
                 }
             }
         }
@@ -121,7 +121,7 @@ component BadgeGroup {
             property <length> min-tile: 156px;
             property <int> cols: max(2, floor((self.width + self.gap) / (self.min-tile + self.gap)));
             property <length> tile-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
-            property <length> tile-h: 160px;
+            property <length> tile-h: 148px;
             property <int> rows: ceil(root.group.items.length / self.cols);
             height: self.rows * self.tile-h + max(0, self.rows - 1) * self.gap;
 
@@ -155,21 +155,18 @@ export component AchievementPage {
         ScrollView {
             spacing: Theme.space-24;
 
-            HorizontalLayout {
-                alignment: start;
-                Button {
-                    kind: ButtonKind.text;
-                    icon: Icons.chevron-left;
-                    text: "主页";
-                    clicked => { Router.go(Page.home); }
-                }
-            }
-
             PageHeader {
+                back-label: "主页";
+                back => { Router.go(Page.home); }
                 title: "成就";
                 subtitle: AchievementData.has-data
                     ? "已解锁 " + AchievementData.unlocked-count + " / " + AchievementData.total-count
                     : "";
+                if AchievementData.total-count > 0: VerticalLayout {
+                    width: 168px;
+                    alignment: center;
+                    ProgressBar { value: AchievementData.unlocked-count / AchievementData.total-count; }
+                }
             }
 
             if !AchievementData.loading && !AchievementData.has-data: EmptyState {

@@ -68,6 +68,8 @@ export component FocusRing {
 ///
 /// 用法：放在控件里（不要放进布局），`FocusRing { show: focus.show-ring; }`。
 export component KeyboardFocus inherits FocusScope {
+    // 这个焦点层通常覆盖在 TouchArea 上。鼠标事件交给下方控件，避免首次点击只获得焦点。
+    focus-on-click: false;
     /// 是否应该显示焦点环
     out property <bool> show-ring: self.has-focus && self.from-keyboard;
     property <bool> from-keyboard;

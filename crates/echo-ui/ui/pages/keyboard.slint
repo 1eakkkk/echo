@@ -52,7 +52,7 @@ component ShortcutsCard inherits Card {
     in property <float> grow;
 
     title: "常用快捷键";
-    compact: Layout.compact;
+    flat: true;
     spacing: Theme.space-8;
     horizontal-stretch: 1;
     preferred-width: 0px;
@@ -64,7 +64,7 @@ component ShortcutsCard inherits Card {
     if KeyboardData.shortcuts.length == 0: Label {
         text: "这段时间还没用过常见的快捷键";
         style: Theme.caption;
-        color: Theme.text-3;
+        color: Theme.text-2;
         min-height: 96px;
         horizontal-alignment: center;
     }
@@ -75,7 +75,7 @@ component HoursCard inherits Card {
     in property <float> grow;
 
     title: "一天中的敲击";
-    compact: Layout.compact;
+    flat: true;
     spacing: Theme.space-12;
     horizontal-stretch: 1;
     preferred-width: 0px;
@@ -107,10 +107,6 @@ export component KeyboardPage {
     changed ready => {
         if (root.ready) { root.grow = 1; }
     }
-
-    // 卡片内部可用宽度（扣掉卡片内边距和 1px 描边）
-    property <length> card-inner: Layout.content-width
-        - 2 * (Layout.compact ? Theme.space-16 : Theme.space-20) - 2px;
 
     ScrollView {
         PageHeader {
@@ -148,7 +144,7 @@ export component KeyboardPage {
                 Label {
                     text: KeyboardData.keys-line;
                     style: Theme.caption;
-                    color: Theme.text-3;
+                    color: Theme.text-2;
                     horizontal-alignment: right;
                 }
             }
@@ -161,7 +157,7 @@ export component KeyboardPage {
         }
 
         if root.show-data: Card {
-            compact: Layout.compact;
+            flat: true;
             spacing: Theme.space-16;
 
             HorizontalLayout {
@@ -176,7 +172,7 @@ export component KeyboardPage {
 
             KeyboardHeatmap {
                 keys: KeyboardData.keys;
-                available-width: root.card-inner;
+                available-width: Layout.content-width;
                 grow: root.grow;
             }
 
@@ -185,13 +181,13 @@ export component KeyboardPage {
                 Icon {
                     source: Icons.eye;
                     size: Theme.icon-size-sm;
-                    color: Theme.text-3;
+                    color: Theme.text-2;
                     y: (parent.height - self.height) / 2;
                 }
                 Label {
                     text: "只统计次数，不记录你输入的内容";
                     style: Theme.caption;
-                    color: Theme.text-3;
+                    color: Theme.text-2;
                     horizontal-stretch: 1;
                     overflow: elide;
                 }
@@ -204,7 +200,7 @@ export component KeyboardPage {
         }
 
         if root.show-data && !Layout.compact: HorizontalLayout {
-            spacing: Theme.space-16;
+            spacing: Theme.space-32;
             ShortcutsCard { grow: root.grow; }
             HoursCard { grow: root.grow; }
         }
@@ -213,7 +209,7 @@ export component KeyboardPage {
 
         if root.show-data: Card {
             title: "鼠标";
-            compact: Layout.compact;
+            flat: true;
             spacing: Theme.space-16;
 
             HorizontalLayout {

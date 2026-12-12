@@ -30,6 +30,12 @@ struct State {
     pos: Cell<usize>,
 }
 
+thread_local! {
+    /// 页面状态的唯一强引用。各回调只持有 `Weak`，没有这里的强引用 State 会在 `setup` 返回时被释放，
+    /// 「收下啦」、选中徽章、主页入口刷新就全都失效（庆祝卡片关不掉）。
+    static STATE: RefCell<Option<Rc<State>>> = const { RefCell::new(None) };
+}
+
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -44,6 +50,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         pending: RefCell::new(Vec::new()),
         pos: Cell::new(0),
     });
+    STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
     festival::setup(ui, ctx);
 
     let data = ui.global::<AchievementData>();

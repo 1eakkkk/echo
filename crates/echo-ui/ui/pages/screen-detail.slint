@@ -12,10 +12,11 @@ component DetailStat inherits Card {
     in property <string> sub;
 
     horizontal-stretch: 1;
-    compact: true;
+    flat: true;
+    preferred-width: 0px;
     spacing: 2px;
 
-    Label { text: root.label; style: Theme.caption; color: Theme.text-3; }
+    Label { text: root.label; style: Theme.caption; color: Theme.text-2; }
     Label {
         text: root.value;
         style: Layout.compact ? Theme.heading : Theme.title;

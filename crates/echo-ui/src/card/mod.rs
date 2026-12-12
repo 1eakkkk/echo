@@ -89,7 +89,7 @@ fn run(args: &content::CardArgs) -> Result<(), slint::PlatformError> {
     t.set_font_family(family.into());
     t.set_accent_preset(cfg.appearance.accent.index() as i32);
     t.set_dark(theme::resolve_dark(cfg.appearance.theme));
-    t.set_reduce_motion(theme::system_reduce_motion());
+    t.set_system_reduce_motion(theme::system_reduce_motion());
     let b = t.get_border();
     win::set_border_color((b.red(), b.green(), b.blue()));
 

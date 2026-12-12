@@ -1,4 +1,4 @@
-// 通知管理页（DESIGN 11.4）。左栏「提醒」「仪式」「免打扰」三张卡片，右栏「预览」+「最近的提醒」；
+// 通知管理页（DESIGN 11.4）。左栏「提醒」「仪式」「免打扰」三个分组，右栏「预览」+「最近的提醒」；
 // 窗口较窄（Layout.compact）时右栏移到下方。数据和回调放在 `NotificationsData`，
 // Rust 侧在 src/pages/notifications.rs 的 `setup()` 里接线。
 
@@ -157,6 +157,7 @@ component LimitRow {
 }
 
 component PreviewCard inherits Card {
+    flat: true;
     in property <bool> active;
     property <NotifPreview> p: NotificationsData.preview;
 
@@ -171,7 +172,7 @@ component PreviewCard inherits Card {
         if !root.p.card: ToastMock {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            width: min(364px, parent.width - 2 * Theme.space-16);
+            width: min(392px, parent.width - 2 * Theme.space-16);
             pose: root.p.pose;
             title: root.p.title;
             body: root.p.body;
@@ -218,17 +219,19 @@ component PreviewCard inherits Card {
 }
 
 component RecentCard inherits Card {
+    flat: true;
     title: "最近的提醒";
     spacing: Theme.space-4;
     for r in NotificationsData.recent: RecentRow { item: r; }
     if NotificationsData.recent.length == 0: Label {
         text: "还没有发出过提醒";
         style: Theme.caption;
-        color: Theme.text-3;
+        color: Theme.text-2;
     }
 }
 
 component RemindersCard inherits Card {
+    flat: true;
     title: "提醒";
     spacing: 2px;
 
@@ -286,7 +289,7 @@ component RemindersCard inherits Card {
             Label {
                 text: NotificationsData.limits.length == 0 ? "还没有设置额度" : "上限按一天的起点重新计算";
                 style: Theme.caption;
-                color: Theme.text-3;
+                color: Theme.text-2;
             }
             AppPicker {
                 items: NotificationsData.candidates;
@@ -300,6 +303,7 @@ component RemindersCard inherits Card {
 }
 
 component RitualsCard inherits Card {
+    flat: true;
     title: "仪式";
     spacing: 2px;
 
@@ -352,6 +356,7 @@ component RitualsCard inherits Card {
 }
 
 component DndCard inherits Card {
+    flat: true;
     title: "免打扰";
     spacing: 2px;
 
@@ -411,14 +416,14 @@ export component NotificationsPage {
     ScrollView {
         PageHeader {
             title: "通知管理";
-            subtitle: "提醒、仪式和免打扰";
+            subtitle: "选中提醒可查看预览，点击箭头调整规则";
         }
 
         // 两栏；窗口较窄时右栏移到下方
         cols := Rectangle {
             property <bool> stacked: Layout.compact;
-            property <length> gap: Theme.space-24;
-            property <length> side-width: self.stacked ? self.width : 392px;
+            property <length> gap: Theme.space-32;
+            property <length> side-width: self.stacked ? self.width : clamp(self.width * 0.39, 380px, 540px);
 
             height: self.stacked
                 ? left.preferred-height + self.gap + right.preferred-height
@@ -429,7 +434,7 @@ export component NotificationsPage {
                 y: 0;
                 width: cols.stacked ? cols.width : cols.width - cols.side-width - cols.gap;
                 height: self.preferred-height;
-                spacing: Theme.space-16;
+                spacing: Theme.space-24;
                 alignment: start;
 
                 RemindersCard { }
@@ -442,7 +447,7 @@ export component NotificationsPage {
                 y: cols.stacked ? left.height + cols.gap : 0;
                 width: cols.side-width;
                 height: self.preferred-height;
-                spacing: Theme.space-16;
+                spacing: Theme.space-24;
                 alignment: start;
 
                 PreviewCard { active: root.active; }

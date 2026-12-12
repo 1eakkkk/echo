@@ -1,6 +1,6 @@
 // 自绘滚动容器：内容竖向排列（自带 VerticalLayout），6px 全圆角滚动条，只在悬停或滚动时出现。
 //
-// 页面一般这样用（内容最大宽度 1120 居中，左右内边距 32）：
+// 页面一般这样用（内容最大宽度 1600 居中，左右内边距 32）：
 //
 // ```slint
 // ScrollView {
@@ -31,6 +31,10 @@ export component ScrollView {
         ? max(root.inset-x, (root.width - root.max-content-width) / 2)
         : root.inset-x;
     property <length> max-scroll: max(0px, flick.content-height - flick.height);
+    // 窗口缩放使双栏重新排版时，旧滚动位置可能已超出内容底部。
+    changed max-scroll => {
+        if (flick.content-y < -root.max-scroll) { flick.content-y = -root.max-scroll; }
+    }
     property <bool> scrollable: root.max-scroll > 0.5px;
     property <bool> scrolling;
     property <int> scroll-tick;
@@ -40,12 +44,18 @@ export component ScrollView {
     min-width: 64px;
     // 显式给出横向约束，避免「宽度 → 内边距 → 布局信息 → 宽度」的绑定环
     max-width: 100000px;
-    preferred-width: 64px;
+    // 视口始终填满页面，内容尺寸只决定滚动范围。
+    preferred-width: 100%;
+    preferred-height: 100%;
     horizontal-stretch: 1;
     vertical-stretch: 1;
 
     hover := TouchArea {
+        width: root.width;
+        height: root.height;
         flick := Flickable {
+            width: root.width;
+            height: root.height;
             mouse-drag-pan-enabled: false;
             content-width: self.width;
             content-height: max(self.height, content.preferred-height);

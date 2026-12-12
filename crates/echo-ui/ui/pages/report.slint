@@ -58,11 +58,13 @@ component ReportSlot {
     in property <bool> live;
     in property <float> grow;
 
-    width: 360px;
+    in property <length> slot-width: 360px;
+    width: root.slot-width;
     height: 640px;
 
     ta := TouchArea {
         ReportCard {
+            width: root.width;
             card: root.card;
             live: root.live;
             grow: root.grow;
@@ -104,17 +106,9 @@ export component ReportPage {
         }
 
         scroll := ScrollView {
-            HorizontalLayout {
-                alignment: start;
-                Button {
-                    kind: ButtonKind.text;
-                    icon: Icons.chevron-left;
-                    text: ReportData.back-text;
-                    clicked => { Router.go(ReportData.back-page); }
-                }
-            }
-
             PageHeader {
+                back-label: ReportData.back-text;
+                back => { Router.go(ReportData.back-page); }
                 title: ReportData.title;
                 subtitle: ReportData.period-label;
 
@@ -155,7 +149,7 @@ export component ReportPage {
                             style: Theme.body;
                             color: Theme.text-2;
                             overflow: elide;
-                            max-width: 560px;
+                            max-width: min(560px, scroll.width - 320px);
                         }
                         if ReportData.notice-ok: Button {
                             kind: ButtonKind.text;
@@ -180,14 +174,15 @@ export component ReportPage {
             }
 
             if ReportData.cards.length > 0: grid := Rectangle {
-                property <length> gap: Theme.space-24;
-                property <int> cols: max(1, min(3, floor((self.width + self.gap) / (360px + self.gap))));
+                property <length> gap: Theme.space-16;
+                property <int> cols: clamp(floor((self.width + self.gap) / (336px + self.gap)), 1, 4);
+                property <length> slot-width: (self.width - (self.cols - 1) * self.gap) / self.cols;
                 property <int> rows: ceil(ReportData.cards.length / self.cols);
-                property <length> left: (self.width - (self.cols * 360px + (self.cols - 1) * self.gap)) / 2;
                 height: self.rows * 640px + max(0, self.rows - 1) * self.gap;
 
                 for card[i] in ReportData.cards: ReportSlot {
-                    x: grid.left + mod(i, grid.cols) * (360px + grid.gap);
+                    slot-width: grid.slot-width;
+                    x: mod(i, grid.cols) * (grid.slot-width + grid.gap);
                     y: floor(i / grid.cols) * (640px + grid.gap);
                     card: card;
                     index: i;
@@ -222,6 +217,7 @@ export component ReportRenderWindow inherits Window {
         for card in root.cards: HorizontalLayout {
             alignment: center;
             ReportCard {
+                width: 360px;
                 card: card;
                 live: false;
                 grow: 1;
