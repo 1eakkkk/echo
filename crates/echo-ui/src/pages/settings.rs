@@ -184,7 +184,7 @@ fn day_start_index(hour: u8, minute: u8) -> i32 {
 fn day_start_from_index(i: i32) -> Option<(u8, u8)> {
     (0..DAY_START_SLOTS)
         .contains(&i)
-        .then(|| ((i / 2) as u8, if i % 2 == 1 { 30 } else { 0 }))
+        .then_some(((i / 2) as u8, if i % 2 == 1 { 30 } else { 0 }))
 }
 
 fn idle_index(minutes: u32) -> i32 {

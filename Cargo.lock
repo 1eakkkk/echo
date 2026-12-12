@@ -1057,6 +1057,7 @@ dependencies = [
  "serde",
  "slint",
  "slint-build",
+ "time",
  "toml",
  "windows-sys 0.101.0",
 ]
