@@ -1,0 +1,40 @@
+# 轻量 CI：只在 Rust 代码变动时运行；fmt → clippy → echo-core 单测。
+# 不做 release 构建、不打包（打包只在 release.yml 里做）。
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths: ["crates/**", "assets/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+  pull_request:
+    paths: ["crates/**", "assets/**", "Cargo.toml", "Cargo.lock", ".github/workflows/ci.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # 只在 main 上写缓存，PR 复用
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test -p echo-core --locked
