@@ -270,6 +270,7 @@ impl Daemon {
         MenuModel {
             today: format!("今天 {}", format_duration(self.today_secs(now))),
             paused,
+            elevated: crate::security::is_elevated(),
         }
     }
 
@@ -281,6 +282,11 @@ impl Daemon {
             tray::CMD_PAUSE_60 => self.pause(PauseFor::Minutes(60)),
             tray::CMD_PAUSE_TOMORROW => self.pause(PauseFor::UntilTomorrow),
             tray::CMD_RESUME => self.resume(now_unix()),
+            tray::CMD_ELEVATE => {
+                if !crate::security::relaunch_elevated(self.hwnd) {
+                    echo_core::log_warn!("以管理员身份重启已取消或失败");
+                }
+            }
             tray::CMD_QUIT => {
                 self.shutdown(SysEventKind::DaemonStop);
                 // 「退出 Echo」：界面和仪式卡片也一起关掉

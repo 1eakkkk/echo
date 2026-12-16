@@ -130,11 +130,11 @@ impl InputTracker {
             }
         }
         if m.lLastX != 0 || m.lLastY != 0 || m.usFlags & MOUSE_MOVE_ABSOLUTE != 0 {
-            self.on_move(rec, now);
+            self.on_move(m, rec, now);
         }
     }
 
-    fn on_move(&mut self, rec: &mut Recorder, now: i64) {
+    fn on_move(&mut self, m: RAWMOUSE, rec: &mut Recorder, now: i64) {
         if rec.current_app().is_none() {
             self.last_pt = None;
             return;
@@ -144,13 +144,16 @@ impl InputTracker {
             self.last_pt = None;
             return;
         }
-        if let Some(last) = self.last_pt {
-            let (dx, dy) = ((p.x - last.x) as f64, (p.y - last.y) as f64);
-            let px = (dx * dx + dy * dy).sqrt();
-            if px > 0.0 && px < MAX_JUMP_PX {
-                let dpi = self.dpi_at(p);
-                rec.add_mouse_mm(px / dpi * MM_PER_INCH, now);
-            }
+        let px = move_delta_px(
+            self.last_pt,
+            p,
+            m.lLastX,
+            m.lLastY,
+            m.usFlags & MOUSE_MOVE_ABSOLUTE != 0,
+        );
+        if px > 0.0 && px < MAX_JUMP_PX {
+            let dpi = self.dpi_at(p);
+            rec.add_mouse_mm(px / dpi * MM_PER_INCH, now);
         }
         self.last_pt = Some(p);
     }
@@ -206,5 +209,41 @@ impl InputTracker {
                 self.keys.release(vk);
             }
         }
+    }
+}
+
+/// 计算本次鼠标移动的像素距离。
+/// 优先使用光标屏幕坐标差（与显示器 DPI 对应）；当 3D / FPS 游戏把光标锁在屏幕中心
+/// 导致 `GetCursorPos` 不变时，退回 Raw Input 相对位移（`lLastX` / `lLastY`）。
+fn move_delta_px(last: Option<POINT>, cur: POINT, raw_dx: i32, raw_dy: i32, absolute: bool) -> f64 {
+    let Some(last) = last else {
+        return 0.0;
+    };
+    let px = ((cur.x - last.x) as f64).hypot((cur.y - last.y) as f64);
+    if px > 0.0 {
+        px
+    } else if !absolute {
+        (raw_dx as f64).hypot(raw_dy as f64)
+    } else {
+        0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn move_delta_uses_cursor_and_falls_back_to_raw_when_cursor_locked() {
+        let center = POINT { x: 960, y: 540 };
+        assert_eq!(move_delta_px(None, center, 10, 0, false), 0.0);
+        assert_eq!(
+            move_delta_px(Some(center), POINT { x: 963, y: 544 }, 1, 1, false),
+            5.0
+        );
+        // FPS 锁定光标在中心：光标坐标不变，退回相对位移
+        assert_eq!(move_delta_px(Some(center), center, 3, 4, false), 5.0);
+        // 绝对坐标设备不动时不误用原始坐标
+        assert_eq!(move_delta_px(Some(center), center, 32768, 32768, true), 0.0);
     }
 }

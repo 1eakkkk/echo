@@ -2,7 +2,8 @@
 //!
 //! 命令行：
 //! - 无参数：启动（已有实例在运行时直接退出）；
-//! - `--quit`：通过命名管道让正在运行的实例落盘并退出（最多等 5 秒），然后自己退出。
+//! - `--quit`：通过命名管道让正在运行的实例落盘并退出（最多等 5 秒），然后自己退出；
+//! - `--replace`：先让正在运行的实例退出，再由本进程接管（用于以管理员身份重启）。
 //!
 //! 单线程：一个隐藏的普通顶层窗口（不用 HWND_MESSAGE，否则收不到 WM_POWERBROADCAST、TaskbarCreated 等广播）
 //! + `MsgWaitForMultipleObjectsEx` 同时等窗口消息和命名管道事件。
@@ -23,6 +24,7 @@ mod png;
 mod recorder;
 mod rituals;
 mod scheduler;
+mod security;
 mod toast;
 mod tray;
 mod tz;
@@ -73,24 +75,46 @@ fn main() {
     if let Ok(dir) = paths::logs_dir() {
         echo_core::log::init(&dir, "daemon");
     }
-    if std::env::args()
-        .skip(1)
-        .any(|a| a.eq_ignore_ascii_case("--quit"))
-    {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a.eq_ignore_ascii_case("--quit")) {
         std::process::exit(client::quit_running());
+    }
+    if args.iter().any(|a| a.eq_ignore_ascii_case("--replace")) && client::quit_running() != 0 {
+        echo_core::log_warn!("--replace：等待旧实例退出超时，仍尝试启动");
     }
     std::process::exit(run());
 }
 
 fn run() -> i32 {
-    // 单实例：主线程一直持有这个 Mutex，`--quit` 靠它等待进程退出
+    let elevated = security::is_elevated();
+    // 单实例：主线程一直持有这个 Mutex，`--quit` 靠它等待进程退出。
+    // 提权运行时附带 Medium 完整性标签，保证标准权限的 `--quit` / 安装程序也能等待它退出。
+    let mutex_sa = if elevated {
+        security::SecurityAttrs::current_user_medium()
+    } else {
+        None
+    };
     let mname = wide(echo_core::paths::instance_name(client::MUTEX_NAME));
-    let _mutex = win::OwnedHandle(unsafe { CreateMutexW(std::ptr::null(), TRUE, mname.as_ptr()) });
+    let _mutex = win::OwnedHandle(unsafe {
+        CreateMutexW(
+            mutex_sa.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            TRUE,
+            mname.as_ptr(),
+        )
+    });
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         echo_core::log_info!("已有实例在运行，退出");
         return 0;
     }
-    echo_core::log_info!("EchoDaemon {} 启动", env!("CARGO_PKG_VERSION"));
+    echo_core::log_info!(
+        "EchoDaemon {} 启动（{}）",
+        env!("CARGO_PKG_VERSION"),
+        if elevated {
+            "管理员权限"
+        } else {
+            "标准权限"
+        }
+    );
     unsafe {
         let aumid = wide("Echo.App");
         SetCurrentProcessExplicitAppUserModelID(aumid.as_ptr());
