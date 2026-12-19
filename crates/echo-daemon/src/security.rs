@@ -1,17 +1,20 @@
 //! 进程提权状态检测、跨完整性级别的内核对象安全描述符，以及以管理员身份重启。
 //!
-//! 当游戏或程序以管理员（High 完整性）运行时，Windows UIPI 会拦住发给标准权限后台的 `WM_INPUT`。
 //! 如果用户选择以管理员身份运行 EchoDaemon，命名管道和单实例 Mutex 需要显式把安全描述符设为
 //! 「当前用户可访问 + Medium 完整性标签」，这样标准权限的 `Echo.exe` 和 `--quit` 仍能正常通信。
 
 use std::ffi::c_void;
+use std::io;
+use std::path::Path;
 
 use windows_sys::Win32::Foundation::{FALSE, HANDLE, HWND, LocalFree};
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER,
-    TokenElevation, TokenUser,
+    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_LINKED_TOKEN, TOKEN_QUERY,
+    TOKEN_USER, TokenElevation, TokenLinkedToken, TokenUser,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    CreateProcessWithTokenW, GetCurrentProcess, OpenProcessToken, PROCESS_INFORMATION, STARTUPINFOW,
+};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -56,14 +59,14 @@ fn current_process_token() -> Option<OwnedHandle> {
     (ok != 0 && h.is_valid()).then_some(h)
 }
 
-fn current_user_sid() -> Option<String> {
+pub fn current_user_sid() -> Option<String> {
     let token = current_process_token()?;
     let mut len = 0u32;
     unsafe { GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut len) };
     if len == 0 {
         return None;
     }
-    let mut buf = vec![0u8; len as usize];
+    let mut buf = vec![0usize; (len as usize).div_ceil(size_of::<usize>())];
     let ok =
         unsafe { GetTokenInformation(token.0, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) };
     if ok == 0 {
@@ -146,7 +149,10 @@ pub fn relaunch_elevated(hwnd: HWND) -> bool {
     };
     let verb = wide("runas");
     let file = wide(exe);
-    let params = wide("--replace");
+    let Some(sid) = current_user_sid() else {
+        return false;
+    };
+    let params = wide(format!("--replace {sid}"));
     let ret = unsafe {
         ShellExecuteW(
             hwnd,
@@ -158,6 +164,59 @@ pub fn relaunch_elevated(hwnd: HWND) -> bool {
         )
     };
     ret as usize > 32
+}
+
+/// 仅后台需要管理员权限。界面、仪式卡片和更新程序使用同一用户的普通令牌。
+pub fn spawn_ui(exe: &Path, args: &[&str]) -> io::Result<()> {
+    if !is_elevated() {
+        return std::process::Command::new(exe)
+            .args(args)
+            .spawn()
+            .map(|_| ());
+    }
+
+    let token = current_process_token().ok_or_else(io::Error::last_os_error)?;
+    let mut linked = TOKEN_LINKED_TOKEN::default();
+    let mut len = 0;
+    if unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenLinkedToken,
+            (&raw mut linked).cast(),
+            size_of::<TOKEN_LINKED_TOKEN>() as u32,
+            &mut len,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let limited = OwnedHandle(linked.LinkedToken);
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut child = PROCESS_INFORMATION::default();
+    // 参数仅包含内部开关、卡片类型、日期和成就 ID。完整路径单独传递。
+    let mut command = wide(format!("Echo.exe {}", args.join(" ")));
+    if unsafe {
+        CreateProcessWithTokenW(
+            limited.0,
+            0,
+            wide(exe).as_ptr(),
+            command.as_mut_ptr(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+            &startup,
+            &mut child,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    drop(OwnedHandle(child.hThread));
+    drop(OwnedHandle(child.hProcess));
+    Ok(())
 }
 
 #[cfg(test)]

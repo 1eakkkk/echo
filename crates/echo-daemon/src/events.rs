@@ -282,11 +282,6 @@ impl Daemon {
             tray::CMD_PAUSE_60 => self.pause(PauseFor::Minutes(60)),
             tray::CMD_PAUSE_TOMORROW => self.pause(PauseFor::UntilTomorrow),
             tray::CMD_RESUME => self.resume(now_unix()),
-            tray::CMD_ELEVATE => {
-                if !crate::security::relaunch_elevated(self.hwnd) {
-                    echo_core::log_warn!("以管理员身份重启已取消或失败");
-                }
-            }
             tray::CMD_QUIT => {
                 self.shutdown(SysEventKind::DaemonStop);
                 // 「退出 Echo」：界面和仪式卡片也一起关掉
@@ -412,10 +407,7 @@ pub fn spawn_update_check() {
     let Some(exe) = sibling_exe("Echo.exe").filter(|p| p.exists()) else {
         return;
     };
-    match std::process::Command::new(&exe)
-        .arg("--update-check")
-        .spawn()
-    {
+    match crate::security::spawn_ui(&exe, &["--update-check"]) {
         Ok(_) => echo_core::log_info!("已启动后台检查更新"),
         Err(e) => echo_core::log_warn!("启动检查更新失败：{e}"),
     }
@@ -426,7 +418,7 @@ pub fn open_echo() {
         return;
     };
     unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    if let Err(e) = std::process::Command::new(&exe).spawn() {
+    if let Err(e) = crate::security::spawn_ui(&exe, &[]) {
         echo_core::log_warn!("启动 Echo.exe 失败：{e}");
     }
 }

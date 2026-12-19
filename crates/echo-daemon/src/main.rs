@@ -79,8 +79,18 @@ fn main() {
     if args.iter().any(|a| a.eq_ignore_ascii_case("--quit")) {
         std::process::exit(client::quit_running());
     }
-    if args.iter().any(|a| a.eq_ignore_ascii_case("--replace")) && client::quit_running() != 0 {
-        echo_core::log_warn!("--replace：等待旧实例退出超时，仍尝试启动");
+    if let Some(i) = args
+        .iter()
+        .position(|a| a.eq_ignore_ascii_case("--replace"))
+    {
+        // UAC 也允许输入其他账户的凭据。只有原用户才能接管自己的记录。
+        let same_user = args
+            .get(i + 1)
+            .is_some_and(|sid| security::current_user_sid().as_ref() == Some(sid));
+        if !same_user || !security::is_elevated() || client::quit_running() != 0 {
+            echo_core::log_warn!("管理员重启未能接管原实例");
+            std::process::exit(1);
+        }
     }
     std::process::exit(run());
 }
@@ -95,13 +105,17 @@ fn run() -> i32 {
         None
     };
     let mname = wide(echo_core::paths::instance_name(client::MUTEX_NAME));
-    let _mutex = win::OwnedHandle(unsafe {
+    let mutex = win::OwnedHandle(unsafe {
         CreateMutexW(
             mutex_sa.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             TRUE,
             mname.as_ptr(),
         )
     });
+    if !mutex.is_valid() {
+        echo_core::log_error!("创建单实例互斥锁失败：{}", std::io::Error::last_os_error());
+        return 1;
+    }
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         echo_core::log_info!("已有实例在运行，退出");
         return 0;
@@ -308,6 +322,13 @@ fn on_tray(hwnd: HWND, wp: WPARAM, lp: LPARAM) {
             };
             // 弹菜单期间不能借用 daemon（模态循环里还会处理 WM_INPUT、定时器）
             let cmd = tray::show_menu(hwnd, at, &model);
+            // UAC 对话框会泵送窗口消息，避免重入时再次借用 daemon。
+            if cmd == tray::CMD_ELEVATE {
+                if !security::relaunch_elevated(hwnd) {
+                    echo_core::log_info!("管理员重启已取消或失败");
+                }
+                return;
+            }
             if cmd != 0 && with_daemon(|d| d.on_menu(cmd)) == Some(true) {
                 unsafe { PostQuitMessage(0) };
             }
