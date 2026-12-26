@@ -106,6 +106,31 @@ fn setup_shortcuts(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     ));
     let d = ui.global::<KeyboardData>();
     d.set_allowlist(ModelRc::from(names.clone()));
+    d.set_capture_all_shortcuts(ctx.config().record.shortcut_capture_all);
+
+    {
+        let (weak, ctx) = (ui.as_weak(), ctx.clone());
+        d.on_set_capture_all_shortcuts(move |enabled| {
+            let prev = ctx.config().record.shortcut_capture_all;
+            if !ctx.update_record(|record| record.shortcut_capture_all = enabled)
+                && let Some(ui) = weak.upgrade()
+            {
+                ui.global::<KeyboardData>().set_capture_all_shortcuts(prev);
+            }
+        });
+    }
+
+    d.on_format_recorded_shortcut(|ctrl, shift, alt, win, text| {
+        format_recorded_shortcut(ctrl, shift, alt, win, text.as_str())
+            .map(SharedString::from)
+            .unwrap_or_default()
+    });
+    d.on_poll_recorded_shortcut(|| {
+        poll_recorded_shortcut()
+            .map(SharedString::from)
+            .unwrap_or_default()
+    });
+
     let ctx = ctx.clone();
     d.on_edit_shortcut(move |action, value| {
         let mut next = ctx.config().record.shortcuts.clone();
@@ -293,6 +318,7 @@ impl KeyboardState {
                         keys,
                         count: s.count.into(),
                         value: s.value,
+                        tip: s.tip.into(),
                     }
                 })
                 .collect(),
@@ -321,6 +347,148 @@ pub(super) fn data_changed() {
         state.tx.borrow_mut().take();
         state.busy.set(false);
     });
+}
+
+/// 将 Slint `KeyEvent` 的修饰键和按键文本规范化为白名单快捷键名。
+///
+/// Windows 下部分组合（如 `Ctrl+1`）的 `event.text` 可能为空，或 `Ctrl+Shift+1` 传回 `!`，
+/// 这里同时处理 Shift 符号还原、ASCII 控制字符还原，并在文本为空时通过 `GetAsyncKeyState` 兜底识别物理键码。
+fn format_recorded_shortcut(
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+    win: bool,
+    text: &str,
+) -> Option<String> {
+    if !ctrl && !alt && !win && !shift {
+        return None;
+    }
+    let key = match text.chars().next() {
+        Some(ch) => key_name_from_char(ch),
+        None => current_pressed_key_name(),
+    }?;
+    let mut raw = String::new();
+    if win {
+        raw.push_str("Win+");
+    }
+    if ctrl {
+        raw.push_str("Ctrl+");
+    }
+    if alt {
+        raw.push_str("Alt+");
+    }
+    if shift {
+        raw.push_str("Shift+");
+    }
+    raw.push_str(&key);
+    echo_core::shortcuts::Shortcut::parse(&raw).map(|s| s.name)
+}
+
+fn key_name_from_char(ch: char) -> Option<String> {
+    let s = match ch {
+        '\u{0008}' => "Backspace",
+        '\u{0009}' => "Tab",
+        '\u{000a}' | '\u{000d}' => "Enter",
+        '\u{001b}' => "Esc",
+        ' ' => "Space",
+        '\u{007f}' => "Delete",
+        // Ctrl+A..Z 在部分事件中以 ASCII 1..=26 传入（排除已处理的 BS/Tab/LF/CR/Esc）
+        '\u{0001}'..='\u{001a}' => {
+            let letter = (b'A' + (ch as u8) - 1) as char;
+            return Some(letter.to_string());
+        }
+        '\u{f700}' => "Up",
+        '\u{f701}' => "Down",
+        '\u{f702}' => "Left",
+        '\u{f703}' => "Right",
+        '\u{f704}'..='\u{f71b}' => return Some(format!("F{}", (ch as u32) - 0xf704 + 1)),
+        '\u{f727}' => "Insert",
+        '\u{f728}' => "Delete",
+        '\u{f729}' => "Home",
+        '\u{f72b}' => "End",
+        '\u{f72c}' => "PgUp",
+        '\u{f72d}' => "PgDn",
+        // Shift 转换后的数字行与标点还原为物理主键
+        '!' => "1",
+        '@' => "2",
+        '#' => "3",
+        '$' => "4",
+        '%' => "5",
+        '^' => "6",
+        '&' => "7",
+        '*' => "8",
+        '(' => "9",
+        ')' => "0",
+        '_' => "-",
+        '+' => "=",
+        '{' => "[",
+        '}' => "]",
+        '|' => "\\",
+        ':' => ";",
+        '"' => "'",
+        '<' => ",",
+        '>' => ".",
+        '?' => "/",
+        '~' => "`",
+        c if c.is_ascii_alphanumeric() => return Some(c.to_ascii_uppercase().to_string()),
+        ';' | '=' | ',' | '-' | '.' | '/' | '`' | '[' | '\\' | ']' | '\'' => {
+            return Some(ch.to_string());
+        }
+        _ => return None,
+    };
+    Some(s.to_string())
+}
+
+/// 录制框聚焦期间直接读取 Win32 物理按键状态，绕过 Slint/winit 丢失 `Ctrl+数字` 或拦截 `Shift+Tab` 的限制。
+fn poll_recorded_shortcut() -> Option<String> {
+    use echo_core::shortcuts::{MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN, format_combo};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    let down = |vk: u8| -> bool {
+        // SAFETY: Win32 只读查询当前按键状态，高位为 1 表示正在按下。
+        unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
+    };
+    let mut mods = 0u8;
+    if down(0x11) || down(0xA2) || down(0xA3) {
+        mods |= MOD_CTRL;
+    }
+    if down(0x10) || down(0xA0) || down(0xA1) {
+        mods |= MOD_SHIFT;
+    }
+    if down(0x12) || down(0xA4) || down(0xA5) {
+        mods |= MOD_ALT;
+    }
+    if down(0x5B) || down(0x5C) {
+        mods |= MOD_WIN;
+    }
+    if mods == 0 {
+        return None;
+    }
+    let vk = current_pressed_key_vk()?;
+    format_combo(mods, vk)
+}
+
+/// 当 Slint 的 `event.text` 为空（例如 Windows 下按下 `Ctrl+数字`）时，查询当前按下的物理非修饰键。
+fn current_pressed_key_name() -> Option<String> {
+    let vk = current_pressed_key_vk()?;
+    let combo = echo_core::shortcuts::format_combo(echo_core::shortcuts::MOD_CTRL, vk)?;
+    combo.strip_prefix("Ctrl+").map(str::to_string)
+}
+
+fn current_pressed_key_vk() -> Option<u8> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    let candidates: &[u8] = &[
+        b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'A', b'B', b'C', b'D', b'E',
+        b'F', b'G', b'H', b'I', b'J', b'K', b'L', b'M', b'N', b'O', b'P', b'Q', b'R', b'S', b'T',
+        b'U', b'V', b'W', b'X', b'Y', b'Z', 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78,
+        0x79, 0x7A, 0x7B, 0x7C, 0x7D, 0x7E, 0x7F, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87,
+        0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6D, 0x6E, 0x6F,
+        0x08, 0x09, 0x0D, 0x13, 0x1B, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2C,
+        0x2D, 0x2E, 0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xC0, 0xDB, 0xDC, 0xDD, 0xDE,
+    ];
+    candidates.iter().copied().find(|&vk| {
+        // SAFETY: Win32 只读查询当前按键状态，高位为 1 表示正在按下。
+        unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
+    })
 }
 
 /// 起后台线程：串行处理刷新请求（积压时只做最新的一次），结果交回界面线程。

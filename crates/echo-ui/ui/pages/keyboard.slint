@@ -5,7 +5,7 @@
 
 import { Theme, Layout } from "../theme.slint";
 import {
-    Button, ButtonKind, ScrollView, PageHeader, EmptyState, Card, Label, Icon, Icons, VDivider, SegmentedControl, TabularNumber
+    Button, ButtonKind, ScrollView, PageHeader, EmptyState, Card, Label, Icon, Icons, VDivider, SegmentedControl, TabularNumber, Switch
 } from "../components.slint";
 import { KeyboardKey, KeyboardHeatmap, KeyboardHeatLegend } from "../components/keyboard-heatmap.slint";
 import { KeyboardShortcut, KeyboardHour, ShortcutRow, HourBars, MouseStat } from "../components/keyboard-charts.slint";
@@ -48,7 +48,13 @@ export global KeyboardData {
     in-out property <string> distance-line;
 
     in-out property <[string]> allowlist;
+    in-out property <bool> capture-all-shortcuts;
+    /// 快捷键录制框获得焦点时为 true，屏蔽主窗口 Ctrl+1..4 / Ctrl+, 导航热键
+    in-out property <bool> recording-shortcut: false;
     callback edit-shortcut(string, string) -> string;
+    callback set-capture-all-shortcuts(bool);
+    callback format-recorded-shortcut(bool, bool, bool, bool, string) -> string;
+    callback poll-recorded-shortcut() -> string;
     callback period-changed(int);
 }
 
@@ -110,24 +116,55 @@ component ShortcutsCard inherits Card {
 
 component ShortcutSettings inherits Card {
     property <bool> expanded;
+    property <string> recorded;
     property <string> error;
     property <int> offset;
     property <int> size: KeyboardData.allowlist.length;
-    title: "快捷键白名单 · " + root.size + " 项";
+    title: KeyboardData.capture-all-shortcuts
+        ? "快捷键统计 · 全部组合键"
+        : "快捷键白名单 · " + root.size + " 项";
     flat: true;
-    action-text: root.expanded ? "收起" : "管理";
-    action-clicked => { root.expanded = !root.expanded; }
-    Label {
-        text: "只统计名单中的组合。系统快捷键和管理员窗口的按键可能漏记。";
-        style: Theme.caption;
-        color: Theme.text-2;
+    action-text: KeyboardData.capture-all-shortcuts ? "" : (root.expanded ? "收起" : "管理");
+    action-clicked => {
+        root.expanded = !root.expanded;
+        if (!root.expanded) { KeyboardData.recording-shortcut = false; }
     }
-    if root.expanded: VerticalLayout {
+
+    HorizontalLayout {
+        spacing: Theme.space-12;
+        cross-axis-alignment: center;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Label {
+                text: "统计所有组合键";
+                style: Theme.body-strong;
+            }
+            Label {
+                text: KeyboardData.capture-all-shortcuts
+                    ? "自动统计含 Ctrl / Alt / Win 的组合键以及 Shift+功能键，不记录纯打字。系统快捷键和管理员窗口可能漏记。"
+                    : "关闭时只统计白名单中的组合。系统快捷键和管理员窗口的按键可能漏记。";
+                style: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+        Switch {
+            checked <=> KeyboardData.capture-all-shortcuts;
+            toggled(on) => {
+                if (on) { KeyboardData.recording-shortcut = false; }
+                KeyboardData.set-capture-all-shortcuts(on);
+            }
+        }
+    }
+
+    if !KeyboardData.capture-all-shortcuts && root.expanded: VerticalLayout {
         spacing: Theme.space-8;
         Label {
-            text: "手动输入组合名称，如 Alt+S、Ctrl+Shift+F。移除或恢复默认都保留历史次数。";
+            text: "点击下方输入框直接按下组合键（如 Ctrl+1、Shift+Tab），按 Esc 清空。移除或恢复默认都保留历史次数。";
             style: Theme.caption;
             color: Theme.text-2;
+            wrap: word-wrap;
         }
         HorizontalLayout {
             spacing: Theme.space-8;
@@ -136,38 +173,78 @@ component ShortcutSettings inherits Card {
                 height: Theme.control-height;
                 background: Theme.surface-2;
                 border-radius: Theme.radius-sm;
-                border-color: entry.has-focus ? Theme.accent : Theme.border-strong;
+                border-color: recorder.has-focus ? Theme.accent : Theme.border-strong;
                 border-width: 1px;
-                entry := TextInput {
-                    x: Theme.space-8;
-                    width: parent.width - 2 * Theme.space-8;
+                recorder := FocusScope {
+                    width: 100%;
                     height: 100%;
-                    single-line: true;
-                    color: Theme.text;
-                    font-size: Theme.body.size;
-                    vertical-alignment: center;
-                    accessible-label: "快捷键名称";
-                    edited => { root.error = ""; }
-                    accepted => { add.clicked(); }
-                }
-                if entry.text == "": Label {
-                    x: Theme.space-8;
-                    text: "例如 Alt+S";
-                    color: Theme.text-3;
+                    changed has-focus => { KeyboardData.recording-shortcut = self.has-focus; }
+                    Timer {
+                        interval: 40ms;
+                        running: recorder.has-focus;
+                        triggered => {
+                            let combo = KeyboardData.poll-recorded-shortcut();
+                            if (combo != "") {
+                                root.recorded = combo;
+                                root.error = "";
+                            }
+                        }
+                    }
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift) {
+                            root.recorded = "";
+                            root.error = "";
+                            return accept;
+                        }
+                        if (event.text == Key.Return && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift && root.recorded != "") {
+                            add.clicked();
+                            return accept;
+                        }
+                        let combo = KeyboardData.format-recorded-shortcut(
+                            event.modifiers.control,
+                            event.modifiers.shift,
+                            event.modifiers.alt,
+                            event.modifiers.meta,
+                            event.text
+                        );
+                        if (combo != "") {
+                            root.recorded = combo;
+                            root.error = "";
+                        }
+                        accept
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { recorder.focus(); }
+                    }
+                    Label {
+                        x: Theme.space-8;
+                        width: parent.width - 2 * Theme.space-8;
+                        height: 100%;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        text: root.recorded != ""
+                            ? root.recorded
+                            : (recorder.has-focus ? "请直接按下组合键…" : "点击这里按下组合键，如 Ctrl+1");
+                        color: root.recorded != ""
+                            ? Theme.text
+                            : (recorder.has-focus ? Theme.accent-strong : Theme.text-3);
+                    }
                 }
             }
             add := Button {
                 text: "添加";
-                enabled: entry.text != "";
+                enabled: root.recorded != "";
                 clicked => {
-                    root.error = KeyboardData.edit-shortcut("add", entry.text);
-                    if (root.error == "") { entry.text = ""; root.offset = 0; }
+                    root.error = KeyboardData.edit-shortcut("add", root.recorded);
+                    if (root.error == "") { root.recorded = ""; root.offset = 0; }
                 }
             }
             Button {
                 text: "恢复默认";
                 kind: ButtonKind.text;
                 clicked => {
+                    root.recorded = "";
                     root.error = KeyboardData.edit-shortcut("restore", "");
                     root.offset = 0;
                 }

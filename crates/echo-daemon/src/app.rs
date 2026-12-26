@@ -85,6 +85,7 @@ impl Daemon {
         let now = now_unix();
         let mut rec = Recorder::new(config.day_start());
         rec.set_shortcuts(&config.record.shortcuts);
+        rec.set_shortcut_capture_all(config.record.shortcut_capture_all);
         Daemon {
             hwnd,
             own_pid: std::process::id(),

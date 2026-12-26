@@ -246,6 +246,10 @@ impl Daemon {
         if self.config.record.shortcuts != next.record.shortcuts {
             self.rec.set_shortcuts(&next.record.shortcuts);
         }
+        if self.config.record.shortcut_capture_all != next.record.shortcut_capture_all {
+            self.rec
+                .set_shortcut_capture_all(next.record.shortcut_capture_all);
+        }
         self.config = next;
         let fixed = self.config.record.time_zone().fixed;
         if fixed != self.tz.fixed {
