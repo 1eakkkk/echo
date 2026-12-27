@@ -39,9 +39,12 @@ unsafe extern "system" {
 
 /// 当前 daemon 是否以管理员（提权）身份运行。
 pub fn is_elevated() -> bool {
-    let Some(token) = current_process_token() else {
-        return false;
-    };
+    current_process_token()
+        .and_then(|token| token_is_elevated(&token))
+        .unwrap_or(false)
+}
+
+fn token_is_elevated(token: &OwnedHandle) -> io::Result<bool> {
     let mut elev = TOKEN_ELEVATION { TokenIsElevated: 0 };
     let mut len = 0u32;
     let ok = unsafe {
@@ -53,18 +56,23 @@ pub fn is_elevated() -> bool {
             &mut len,
         )
     };
-    ok != 0 && elev.TokenIsElevated != 0
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(elev.TokenIsElevated != 0)
 }
 
-fn current_process_token() -> Option<OwnedHandle> {
+fn current_process_token() -> io::Result<OwnedHandle> {
     let mut token: HANDLE = std::ptr::null_mut();
     let ok = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
-    let h = OwnedHandle(token);
-    (ok != 0 && h.is_valid()).then_some(h)
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(OwnedHandle(token))
 }
 
 pub fn current_user_sid() -> Option<String> {
-    let token = current_process_token()?;
+    let token = current_process_token().ok()?;
     token_user_sid(token.0)
 }
 
@@ -176,7 +184,7 @@ pub fn relaunch_elevated(hwnd: HWND) -> bool {
 
 /// 从桌面外壳进程（`explorer.exe`）复制一份标准权限主令牌（`TokenPrimary`），
 /// 避免直接传 `TokenLinkedToken` 给 `CreateProcessWithTokenW` 触发 `ERROR_BAD_IMPERSONATION_LEVEL (1346)`。
-fn shell_primary_token() -> io::Result<OwnedHandle> {
+fn shell_primary_token(daemon_sid: &str) -> io::Result<OwnedHandle> {
     let shell_hwnd = unsafe { GetShellWindow() };
     if shell_hwnd.is_null() {
         return Err(io::Error::new(
@@ -199,14 +207,7 @@ fn shell_primary_token() -> io::Result<OwnedHandle> {
         return Err(io::Error::last_os_error());
     }
     let shell_token = OwnedHandle(shell_token);
-    // 仅当提权守护进程与交互式桌面外壳属于同一用户时才复用其令牌，避免跨账户环境错位与管道 ACL 拒绝。
-    let self_sid = current_user_sid().ok_or_else(|| io::Error::other("无法获取当前进程 SID"))?;
-    if token_user_sid(shell_token.0).as_deref() != Some(self_sid.as_str()) {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "桌面外壳与当前守护进程不属于同一用户，拒绝跨账户启动界面",
-        ));
-    }
+    check_ui_token(&shell_token, daemon_sid)?;
     let mut primary: HANDLE = std::ptr::null_mut();
     let access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
     if unsafe {
@@ -225,16 +226,36 @@ fn shell_primary_token() -> io::Result<OwnedHandle> {
     Ok(OwnedHandle(primary))
 }
 
+// 同一账户的桌面外壳也可能已提权，不能仅凭 SID 判断界面将以普通权限运行。
+fn check_ui_token(token: &OwnedHandle, daemon_sid: &str) -> io::Result<()> {
+    if token_user_sid(token.0).as_deref() != Some(daemon_sid) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "无法确认桌面外壳与后台属于同一用户",
+        ));
+    }
+    if token_is_elevated(token)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "桌面外壳已提权，无法以普通权限启动界面",
+        ));
+    }
+    Ok(())
+}
+
 /// 仅后台需要管理员权限。界面、仪式卡片和更新程序使用同一用户的普通令牌。
 pub fn spawn_ui(exe: &Path, args: &[&str]) -> io::Result<()> {
-    if !is_elevated() {
+    // 查询失败时不能按普通权限处理，否则子进程可能直接继承后台的管理员权限。
+    let token = current_process_token()?;
+    if !token_is_elevated(&token)? {
         return std::process::Command::new(exe)
             .args(args)
             .spawn()
             .map(|_| ());
     }
 
-    let primary = shell_primary_token()?;
+    let sid = token_user_sid(token.0).ok_or_else(|| io::Error::other("无法获取后台用户 SID"))?;
+    let primary = shell_primary_token(&sid)?;
     let startup = STARTUPINFOW {
         cb: size_of::<STARTUPINFOW>() as u32,
         ..Default::default()
@@ -271,6 +292,34 @@ pub fn spawn_ui(exe: &Path, args: &[&str]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ui_token_must_be_same_user_and_not_elevated() {
+        let token = current_process_token().unwrap();
+        let sid = current_user_sid().unwrap();
+        assert_eq!(
+            check_ui_token(&token, "S-1-0-0").unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            check_ui_token(&token, &sid).is_ok(),
+            !token_is_elevated(&token).unwrap()
+        );
+    }
+
+    #[test]
+    fn unknown_elevation_is_an_error() {
+        let invalid = OwnedHandle(std::ptr::null_mut());
+        assert!(token_is_elevated(&invalid).is_err());
+    }
+
+    #[test]
+    #[ignore = "需要同一用户的普通桌面和管理员终端"]
+    fn elevated_daemon_can_launch_ui_process() {
+        assert!(is_elevated());
+        // 只列出测试名，走真实的进程创建路径，避免打开正式界面或访问用户数据。
+        spawn_ui(&std::env::current_exe().unwrap(), &["--list"]).unwrap();
+    }
 
     #[test]
     fn builds_medium_security_attrs_for_current_user() {
