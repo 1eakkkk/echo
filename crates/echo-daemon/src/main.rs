@@ -337,3 +337,11 @@ fn on_tray(hwnd: HWND, wp: WPARAM, lp: LPARAM) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+#[test]
+#[ignore = "manual interactive Windows smoke test"]
+fn tray_open_smoke() {
+    assert!(security::is_elevated());
+    on_tray(std::ptr::null_mut(), 0, tray::NIN_SELECT as LPARAM);
+}
