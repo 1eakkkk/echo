@@ -10,8 +10,8 @@ use std::path::Path;
 use windows_sys::Win32::Foundation::{FALSE, HANDLE, HWND, LocalFree};
 use windows_sys::Win32::Security::{
     DuplicateTokenEx, GetTokenInformation, SECURITY_ATTRIBUTES, SecurityImpersonation,
-    TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY,
-    TOKEN_USER, TokenElevation, TokenPrimary, TokenUser,
+    TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
+    TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenPrimary, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessWithTokenW, GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_INFORMATION,
@@ -209,7 +209,13 @@ fn shell_primary_token(daemon_sid: &str) -> io::Result<OwnedHandle> {
     let shell_token = OwnedHandle(shell_token);
     check_ui_token(&shell_token, daemon_sid)?;
     let mut primary: HANDLE = std::ptr::null_mut();
-    let access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
+    // Windows 11 26100 实测缺少 TOKEN_ADJUST_SESSIONID 时，复制成功但
+    // CreateProcessWithTokenW 返回 ERROR_ACCESS_DENIED。这里只申请句柄访问权，不更改会话。
+    let access = TOKEN_QUERY
+        | TOKEN_DUPLICATE
+        | TOKEN_ASSIGN_PRIMARY
+        | TOKEN_ADJUST_DEFAULT
+        | TOKEN_ADJUST_SESSIONID;
     if unsafe {
         DuplicateTokenEx(
             shell_token.0,
