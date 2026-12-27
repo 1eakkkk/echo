@@ -10,8 +10,8 @@ use std::path::Path;
 use windows_sys::Win32::Foundation::{FALSE, HANDLE, HWND, LocalFree};
 use windows_sys::Win32::Security::{
     DuplicateTokenEx, GetTokenInformation, SECURITY_ATTRIBUTES, SecurityImpersonation,
-    TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
-    TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenPrimary, TokenUser,
+    TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_QUERY,
+    TOKEN_USER, TokenElevation, TokenPrimary, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{
     CreateProcessWithTokenW, GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_INFORMATION,
@@ -65,14 +65,18 @@ fn current_process_token() -> Option<OwnedHandle> {
 
 pub fn current_user_sid() -> Option<String> {
     let token = current_process_token()?;
+    token_user_sid(token.0)
+}
+
+fn token_user_sid(token: HANDLE) -> Option<String> {
     let mut len = 0u32;
-    unsafe { GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut len) };
+    unsafe { GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len) };
     if len == 0 {
         return None;
     }
     let mut buf = vec![0usize; (len as usize).div_ceil(size_of::<usize>())];
     let ok =
-        unsafe { GetTokenInformation(token.0, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) };
+        unsafe { GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) };
     if ok == 0 {
         return None;
     }
@@ -191,16 +195,20 @@ fn shell_primary_token() -> io::Result<OwnedHandle> {
         return Err(io::Error::last_os_error());
     }
     let mut shell_token: HANDLE = std::ptr::null_mut();
-    if unsafe { OpenProcessToken(proc.0, TOKEN_DUPLICATE, &mut shell_token) } == 0 {
+    if unsafe { OpenProcessToken(proc.0, TOKEN_DUPLICATE | TOKEN_QUERY, &mut shell_token) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let shell_token = OwnedHandle(shell_token);
+    // 仅当提权守护进程与交互式桌面外壳属于同一用户时才复用其令牌，避免跨账户环境错位与管道 ACL 拒绝。
+    let self_sid = current_user_sid().ok_or_else(|| io::Error::other("无法获取当前进程 SID"))?;
+    if token_user_sid(shell_token.0).as_deref() != Some(self_sid.as_str()) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "桌面外壳与当前守护进程不属于同一用户，拒绝跨账户启动界面",
+        ));
+    }
     let mut primary: HANDLE = std::ptr::null_mut();
-    let access = TOKEN_QUERY
-        | TOKEN_DUPLICATE
-        | TOKEN_ASSIGN_PRIMARY
-        | TOKEN_ADJUST_DEFAULT
-        | TOKEN_ADJUST_SESSIONID;
+    let access = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
     if unsafe {
         DuplicateTokenEx(
             shell_token.0,
