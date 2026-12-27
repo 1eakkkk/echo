@@ -342,6 +342,10 @@ fn on_tray(hwnd: HWND, wp: WPARAM, lp: LPARAM) {
 #[test]
 #[ignore = "manual interactive Windows smoke test"]
 fn tray_open_smoke() {
+    echo_core::log::init(&std::env::current_dir().unwrap(), "tray-probe");
+    echo_core::log_info!("admin={}", security::is_elevated());
     assert!(security::is_elevated());
     on_tray(std::ptr::null_mut(), 0, tray::NIN_SELECT as LPARAM);
+    echo_core::log_info!("callback returned");
+    std::thread::sleep(std::time::Duration::from_secs(3));
 }
