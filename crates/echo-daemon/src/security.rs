@@ -342,7 +342,8 @@ mod tests {
         let test = "security::tests::elevated_daemon_can_launch_ui_process";
         let exe = std::env::current_exe().unwrap();
         spawn_ui(&exe, &["--ignored", "--exact", test]).unwrap();
-        assert_eq!(unsafe { WaitForSingleObject(event.0, 10_000) }, WAIT_OBJECT_0);
+        let result = unsafe { WaitForSingleObject(event.0, 10_000) };
+        assert_eq!(result, WAIT_OBJECT_0);
     }
 
     #[test]
