@@ -9,14 +9,18 @@ use std::path::Path;
 
 use windows_sys::Win32::Foundation::{FALSE, HANDLE, HWND, LocalFree};
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_LINKED_TOKEN, TOKEN_QUERY,
-    TOKEN_USER, TokenElevation, TokenLinkedToken, TokenUser,
+    DuplicateTokenEx, GetTokenInformation, SECURITY_ATTRIBUTES, SecurityImpersonation,
+    TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
+    TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenPrimary, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateProcessWithTokenW, GetCurrentProcess, OpenProcessToken, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateProcessWithTokenW, GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOW,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetShellWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
+};
 
 use crate::win::{OwnedHandle, from_wide, wide};
 
@@ -166,6 +170,53 @@ pub fn relaunch_elevated(hwnd: HWND) -> bool {
     ret as usize > 32
 }
 
+/// 从桌面外壳进程（`explorer.exe`）复制一份标准权限主令牌（`TokenPrimary`），
+/// 避免直接传 `TokenLinkedToken` 给 `CreateProcessWithTokenW` 触发 `ERROR_BAD_IMPERSONATION_LEVEL (1346)`。
+fn shell_primary_token() -> io::Result<OwnedHandle> {
+    let shell_hwnd = unsafe { GetShellWindow() };
+    if shell_hwnd.is_null() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "未找到桌面外壳窗口",
+        ));
+    }
+    let mut shell_pid = 0u32;
+    unsafe { GetWindowThreadProcessId(shell_hwnd, &mut shell_pid) };
+    if shell_pid == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let proc =
+        OwnedHandle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shell_pid) });
+    if !proc.is_valid() {
+        return Err(io::Error::last_os_error());
+    }
+    let mut shell_token: HANDLE = std::ptr::null_mut();
+    if unsafe { OpenProcessToken(proc.0, TOKEN_DUPLICATE, &mut shell_token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let shell_token = OwnedHandle(shell_token);
+    let mut primary: HANDLE = std::ptr::null_mut();
+    let access = TOKEN_QUERY
+        | TOKEN_DUPLICATE
+        | TOKEN_ASSIGN_PRIMARY
+        | TOKEN_ADJUST_DEFAULT
+        | TOKEN_ADJUST_SESSIONID;
+    if unsafe {
+        DuplicateTokenEx(
+            shell_token.0,
+            access,
+            std::ptr::null(),
+            SecurityImpersonation,
+            TokenPrimary,
+            &mut primary,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(OwnedHandle(primary))
+}
+
 /// 仅后台需要管理员权限。界面、仪式卡片和更新程序使用同一用户的普通令牌。
 pub fn spawn_ui(exe: &Path, args: &[&str]) -> io::Result<()> {
     if !is_elevated() {
@@ -175,32 +226,22 @@ pub fn spawn_ui(exe: &Path, args: &[&str]) -> io::Result<()> {
             .map(|_| ());
     }
 
-    let token = current_process_token().ok_or_else(io::Error::last_os_error)?;
-    let mut linked = TOKEN_LINKED_TOKEN::default();
-    let mut len = 0;
-    if unsafe {
-        GetTokenInformation(
-            token.0,
-            TokenLinkedToken,
-            (&raw mut linked).cast(),
-            size_of::<TOKEN_LINKED_TOKEN>() as u32,
-            &mut len,
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    let limited = OwnedHandle(linked.LinkedToken);
+    let primary = shell_primary_token()?;
     let startup = STARTUPINFOW {
         cb: size_of::<STARTUPINFOW>() as u32,
         ..Default::default()
     };
     let mut child = PROCESS_INFORMATION::default();
     // 参数仅包含内部开关、卡片类型、日期和成就 ID。完整路径单独传递。
-    let mut command = wide(format!("Echo.exe {}", args.join(" ")));
+    let cmd_str = if args.is_empty() {
+        format!("\"{}\"", exe.display())
+    } else {
+        format!("\"{}\" {}", exe.display(), args.join(" "))
+    };
+    let mut command = wide(cmd_str);
     if unsafe {
         CreateProcessWithTokenW(
-            limited.0,
+            primary.0,
             0,
             wide(exe).as_ptr(),
             command.as_mut_ptr(),
