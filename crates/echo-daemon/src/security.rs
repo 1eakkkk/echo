@@ -316,9 +316,33 @@ mod tests {
     #[test]
     #[ignore = "需要同一用户的普通桌面和管理员终端"]
     fn elevated_daemon_can_launch_ui_process() {
-        assert!(is_elevated());
-        // 只列出测试名，走真实的进程创建路径，避免打开正式界面或访问用户数据。
-        spawn_ui(&std::env::current_exe().unwrap(), &["--list"]).unwrap();
+        use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0};
+        use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
+
+        // 父子进程运行同一个测试。只有同一用户的普通权限子进程才能报告成功。
+        let sid = current_user_sid().unwrap();
+        let name = wide(format!(r"Local\Echo.Test.UiStarted.{sid}"));
+        let sa = SecurityAttrs::current_user_medium().unwrap();
+        let raw = unsafe { CreateEventW(sa.as_ptr(), FALSE, FALSE, name.as_ptr()) };
+        let existing = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        let event = OwnedHandle(raw);
+        assert!(event.is_valid());
+        let token = current_process_token().unwrap();
+        if existing {
+            assert!(!token_is_elevated(&token).unwrap());
+            assert_ne!(unsafe { SetEvent(event.0) }, 0);
+            return;
+        }
+
+        assert!(token_is_elevated(&token).unwrap());
+        assert_eq!(
+            check_ui_token(&token, &sid).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let test = "security::tests::elevated_daemon_can_launch_ui_process";
+        let exe = std::env::current_exe().unwrap();
+        spawn_ui(&exe, &["--ignored", "--exact", test]).unwrap();
+        assert_eq!(unsafe { WaitForSingleObject(event.0, 10_000) }, WAIT_OBJECT_0);
     }
 
     #[test]
