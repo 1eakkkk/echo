@@ -1,0 +1,28 @@
+name: Echo tray verification
+on:
+  push:
+    branches: [ci/tray-standard-ui]
+permissions:
+  contents: read
+jobs:
+  daemon:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.94"
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy -p echo-daemon --all-targets --locked -- -D warnings
+      - run: cargo test --locked -p echo-daemon -p echo-core
+      - run: cargo build --locked --release -p echo-daemon
+      - run: Get-FileHash target/release/EchoDaemon.exe | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echo-tray-daemon
+          path: target/release/EchoDaemon.exe
+          retention-days: 7
