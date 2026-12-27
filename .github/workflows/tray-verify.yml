@@ -1,13 +1,13 @@
-name: Echo tray smoke test build
+name: Echo tray verification
 on:
   push:
     branches: [ci/tray-standard-ui]
 permissions:
   contents: read
 jobs:
-  test:
+  daemon:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -15,17 +15,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.94"
-      - shell: pwsh
-        run: |
-          cargo test -p echo-daemon --locked --no-run
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $test = @(Get-ChildItem target/debug/deps/EchoDaemon-*.exe)
-          if ($test.Count -ne 1) { throw "test binary not found" }
-          Copy-Item -LiteralPath $test[0].FullName -Destination EchoTrayTest.exe
-          ./EchoTrayTest.exe --list | Select-String 'tray_open_smoke'
-          Get-FileHash EchoTrayTest.exe | Format-List
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy -p echo-daemon --all-targets --locked -- -D warnings
+      - run: cargo test --locked -p echo-daemon -p echo-core
+      - run: cargo build --locked --release -p echo-daemon
+      - run: Get-FileHash target/release/EchoDaemon.exe | Format-List
       - uses: actions/upload-artifact@v4
         with:
-          name: echo-tray-test
-          path: EchoTrayTest.exe
-          retention-days: 1
+          name: echo-tray-daemon
+          path: target/release/EchoDaemon.exe
+          retention-days: 7

@@ -202,16 +202,15 @@ fn shell_primary_token(daemon_sid: &str) -> io::Result<OwnedHandle> {
     if !proc.is_valid() {
         return Err(io::Error::last_os_error());
     }
-    echo_core::log_info!("opened shell");
     let mut shell_token: HANDLE = std::ptr::null_mut();
     if unsafe { OpenProcessToken(proc.0, TOKEN_DUPLICATE | TOKEN_QUERY, &mut shell_token) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    echo_core::log_info!("read shell");
     let shell_token = OwnedHandle(shell_token);
     check_ui_token(&shell_token, daemon_sid)?;
-    echo_core::log_info!("same user non elevated");
     let mut primary: HANDLE = std::ptr::null_mut();
+    // Windows 11 26100 实测缺少 TOKEN_ADJUST_SESSIONID 时，复制成功但
+    // CreateProcessWithTokenW 返回 ERROR_ACCESS_DENIED。这里只申请句柄访问权，不更改会话。
     let access = TOKEN_QUERY
         | TOKEN_DUPLICATE
         | TOKEN_ASSIGN_PRIMARY
@@ -263,7 +262,6 @@ pub fn spawn_ui(exe: &Path, args: &[&str]) -> io::Result<()> {
 
     let sid = token_user_sid(token.0).ok_or_else(|| io::Error::other("无法获取后台用户 SID"))?;
     let primary = shell_primary_token(&sid)?;
-    echo_core::log_info!("created primary");
     let startup = STARTUPINFOW {
         cb: size_of::<STARTUPINFOW>() as u32,
         ..Default::default()
@@ -292,7 +290,6 @@ pub fn spawn_ui(exe: &Path, args: &[&str]) -> io::Result<()> {
     {
         return Err(io::Error::last_os_error());
     }
-    echo_core::log_info!("started child");
     drop(OwnedHandle(child.hThread));
     drop(OwnedHandle(child.hProcess));
     Ok(())
