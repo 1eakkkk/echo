@@ -351,8 +351,8 @@ pub(super) fn data_changed() {
 
 /// 将 Slint `KeyEvent` 的修饰键和按键文本规范化为白名单快捷键名。
 ///
-/// Windows 下部分组合（如 `Ctrl+1`）的 `event.text` 可能为空，或 `Ctrl+Shift+1` 传回 `!`，
-/// 这里同时处理 Shift 符号还原、ASCII 控制字符还原，并在文本为空时通过 `GetAsyncKeyState` 兜底识别物理键码。
+/// 优先通过 `GetAsyncKeyState` 读取物理虚拟键码（可准确区分小键盘数字与主键盘数字，也能识别
+/// Windows 下 `event.text` 为空的组合键如 `Ctrl+1`），读取不到时再回退到事件文本与 Shift 符号还原。
 fn format_recorded_shortcut(
     ctrl: bool,
     shift: bool,
@@ -363,10 +363,8 @@ fn format_recorded_shortcut(
     if !ctrl && !alt && !win && !shift {
         return None;
     }
-    let key = match text.chars().next() {
-        Some(ch) => key_name_from_char(ch),
-        None => current_pressed_key_name(),
-    }?;
+    let key =
+        current_pressed_key_name().or_else(|| text.chars().next().and_then(key_name_from_char))?;
     let mut raw = String::new();
     if win {
         raw.push_str("Win+");

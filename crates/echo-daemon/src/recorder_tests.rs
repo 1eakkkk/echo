@@ -474,3 +474,60 @@ fn shortcut_capture_all_records_unlisted_chords_and_skips_plain_shift() {
     pending.sort_by(|a, b| a.combo.cmp(&b.combo));
     assert_eq!(pending, live);
 }
+
+#[test]
+fn shortcut_capture_all_enforces_daily_cap_across_flushes() {
+    use echo_core::shortcuts::{MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN};
+    let mut r = rec();
+    r.set_foreground(Some(1), 100);
+    r.set_shortcut_capture_all(true);
+
+    // 构造 256 个不同组合，并在中途落盘一次，验证清空缓冲后仍受单日上限约束
+    let mod_sets = [
+        MOD_CTRL,
+        MOD_ALT,
+        MOD_WIN,
+        MOD_CTRL | MOD_SHIFT,
+        MOD_CTRL | MOD_ALT,
+        MOD_ALT | MOD_SHIFT,
+        MOD_WIN | MOD_SHIFT,
+        MOD_WIN | MOD_CTRL,
+        MOD_CTRL | MOD_ALT | MOD_SHIFT,
+        MOD_WIN | MOD_ALT,
+    ];
+    let mut total = 0usize;
+    let mut t = 101;
+    'outer: for &mods in &mod_sets {
+        for vk in b'A'..=b'Z' {
+            r.add_key(vk, mods, t, &TZ);
+            t += 1;
+            total += 1;
+            if total == 128 {
+                r.prepare_flush(t, t);
+                r.clear_pending();
+            }
+            if total == 256 {
+                break 'outer;
+            }
+        }
+    }
+    r.prepare_flush(t, t);
+    assert_eq!(r.pending().shortcuts.len(), 128);
+    r.clear_pending();
+
+    // 第 257 个新组合被忽略，但当天已记录过的组合仍可继续累加
+    r.add_key(b'0', MOD_CTRL | MOD_ALT | MOD_WIN, t + 1, &TZ);
+    r.add_key(b'A', MOD_CTRL, t + 2, &TZ);
+    r.prepare_flush(t + 3, t + 3);
+    assert_eq!(r.pending().shortcuts.len(), 1);
+    assert_eq!(r.pending().shortcuts[0].combo, "Ctrl+A");
+    assert_eq!(r.pending().shortcuts[0].count, 1);
+    r.clear_pending();
+
+    // 跨到下一天后上限重置，新组合可以重新记录
+    let next_day = 86_400 + 100;
+    r.add_key(b'0', MOD_CTRL | MOD_ALT | MOD_WIN, next_day, &TZ);
+    r.prepare_flush(next_day + 1, next_day + 1);
+    assert_eq!(r.pending().shortcuts.len(), 1);
+    assert_eq!(r.pending().shortcuts[0].combo, "Win+Ctrl+Alt+0");
+}

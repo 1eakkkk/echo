@@ -3,7 +3,7 @@
 //! 热路径（WM_INPUT）只做数组加法；跨分钟 / 小时 / 天时才把旧桶推进待落盘的 [`FlushBatch`]
 //! （它的 Vec 预留了容量，落盘后 `clear()` 保留容量，平时不分配）。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use echo_core::daytime::{self, DayStart, TimeZone};
 use echo_core::ipc::LiveDelta;
@@ -38,6 +38,8 @@ pub struct Counts {
     shortcuts: Vec<(Shortcut, u32)>,
     capture_all: bool,
     captured_shortcuts: HashMap<(u8, u8), u32>,
+    /// 本逻辑日内已接受的独立组合键集合（跨落盘保留，仅换日/重置时清空，严格限制单日上限）。
+    captured_day_seen: HashSet<(u8, u8)>,
     day: (i64, i64),
     day_key: String,
     day_start: DayStart,
@@ -53,6 +55,7 @@ impl Counts {
             shortcuts: Vec::new(),
             capture_all: false,
             captured_shortcuts: HashMap::new(),
+            captured_day_seen: HashSet::new(),
             day: (0, 0),
             day_key: String::new(),
             day_start,
@@ -80,6 +83,7 @@ impl Counts {
     fn ensure_day(&mut self, out: &mut FlushBatch, now: i64, tz: &dyn TimeZone) {
         if !(self.day.0 <= now && now < self.day.1) {
             self.roll_shortcuts(out);
+            self.captured_day_seen.clear();
             let d = daytime::logical_day(now, self.day_start, tz);
             self.day = daytime::day_range(d, self.day_start, tz);
             self.day_key = daytime::day_key(d);
@@ -106,10 +110,11 @@ impl Counts {
             if self.capture_all {
                 if is_capturable(mods, vk) {
                     self.ensure_day(out, now, tz);
-                    if let Some(count) = self.captured_shortcuts.get_mut(&(mods, vk)) {
-                        *count += 1;
-                    } else if self.captured_shortcuts.len() < MAX_CAPTURED_COMBOS {
-                        self.captured_shortcuts.insert((mods, vk), 1);
+                    if self.captured_day_seen.contains(&(mods, vk))
+                        || (self.captured_day_seen.len() < MAX_CAPTURED_COMBOS
+                            && self.captured_day_seen.insert((mods, vk)))
+                    {
+                        *self.captured_shortcuts.entry((mods, vk)).or_insert(0) += 1;
                     }
                 }
             } else if let Some(i) = self
@@ -218,6 +223,7 @@ impl Counts {
     pub fn set_day_start(&mut self, out: &mut FlushBatch, ds: DayStart) {
         if ds != self.day_start {
             self.roll_shortcuts(out);
+            self.captured_day_seen.clear();
             self.day = (0, 0);
             self.day_start = ds;
         }
@@ -227,6 +233,7 @@ impl Counts {
     pub fn invalidate_time(&mut self, out: &mut FlushBatch) {
         self.roll_keys(out);
         self.roll_shortcuts(out);
+        self.captured_day_seen.clear();
         self.hour = (0, 0);
         self.day = (0, 0);
     }
@@ -240,6 +247,7 @@ impl Counts {
             *count = 0;
         }
         self.captured_shortcuts.clear();
+        self.captured_day_seen.clear();
     }
 
     /// 当前分钟桶属于哪个应用。

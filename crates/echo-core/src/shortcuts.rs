@@ -90,7 +90,7 @@ const NAMED_KEYS: &[(&str, u8)] = &[
     ("Numpad8", 0x68),
     ("Numpad9", 0x69),
     ("Numpad*", 0x6a),
-    ("Numpad+", 0x6b),
+    ("NumpadAdd", 0x6b),
     ("Numpad-", 0x6d),
     ("Numpad.", 0x6e),
     ("Numpad/", 0x6f),
@@ -331,6 +331,18 @@ shortcuts=[" shift + CTRL + c ", "Ctrl+Shift+C", "a", "ctrl+win+LEFT", "alt+1"]"
         assert_eq!(Shortcut::parse("Win+↑").unwrap().name, "Win+Up");
         assert_eq!(Shortcut::parse("Alt+PrtSc").unwrap().vk, 0x2c);
         assert_eq!(Shortcut::parse("Ctrl+Numpad0").unwrap().vk, 0x60);
+        assert_eq!(
+            Shortcut::parse("Ctrl+NumpadAdd").unwrap().name,
+            "Ctrl+NumpadAdd"
+        );
+        // 所有规范键名不能含 '+'，且经 format_combo 生成后都能无损解析回原键码
+        for &(name, vk) in NAMED_KEYS {
+            assert!(!name.contains('+'), "key name contains '+': {name}");
+            let formatted = format_combo(MOD_CTRL, vk).unwrap();
+            let parsed = Shortcut::parse(&formatted).unwrap();
+            assert_eq!(parsed.vk, vk, "{formatted}");
+            assert_eq!(parsed.name, formatted);
+        }
         // 纯 Shift 仅放行非字符功能键
         assert_eq!(Shortcut::parse("Shift+Tab").unwrap().name, "Shift+Tab");
         assert_eq!(Shortcut::parse("Shift+Del").unwrap().name, "Shift+Delete");
