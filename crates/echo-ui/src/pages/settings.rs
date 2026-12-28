@@ -648,6 +648,7 @@ fn invalidate_statistics() {
     super::home::data_changed();
     super::screen::data_changed();
     super::keyboard::data_changed();
+    super::gamepad::data_changed();
 }
 
 fn refresh_after_changes(ui: &AppWindow) {

@@ -185,6 +185,7 @@ fn live_delta_is_merged() {
                 count: 9,
             },
         ],
+        ..Default::default()
     };
     let day = date!(1970 - 01 - 01);
     merge_delta(&mut s, &d, day, day, &tz);

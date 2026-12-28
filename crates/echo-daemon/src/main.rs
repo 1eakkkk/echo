@@ -16,6 +16,7 @@ mod counts;
 mod dnd;
 mod events;
 mod foreground;
+mod gamepad;
 mod idle;
 mod input;
 mod keys;
@@ -49,12 +50,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     MSG, MSGFLT_ALLOW, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW,
     PostQuitMessage, QS_ALLINPUT, RegisterClassW, RegisterWindowMessageW, TranslateMessage,
-    WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_INPUT, WM_POWERBROADCAST,
-    WM_QUERYENDSESSION, WM_QUIT, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WM_WTSSESSION_CHANGE,
-    WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    WM_CONTEXTMENU, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_INPUT,
+    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_QUIT, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER,
+    WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
-use crate::app::{Daemon, TIMER_TICK, TIMER_UWP};
+use crate::app::{Daemon, TIMER_GAMEPAD, TIMER_TICK, TIMER_UWP};
 use crate::win::wide;
 
 thread_local! {
@@ -250,9 +251,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match wp {
                 TIMER_TICK => with_daemon(|d| d.tick()),
                 TIMER_UWP => with_daemon(|d| d.on_uwp_retry()),
+                TIMER_GAMEPAD => with_daemon(|d| d.poll_gamepad()),
                 _ => None,
             };
             return 0;
+        }
+        WM_DEVICECHANGE => {
+            with_daemon(|d| d.probe_gamepad());
         }
         tray::WM_APP_TRAY => {
             on_tray(hwnd, wp, lp);

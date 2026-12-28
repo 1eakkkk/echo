@@ -1,0 +1,542 @@
+// 手柄统计页（沿用键盘统计页 DESIGN.md 11.3 的视觉语言与信息层级）。
+//
+// 自上而下：标题 + 期间切换与翻页 + 总按键数（本页唯一的 display 大数字）→
+// 按键热力图主卡（宽屏三栏：左手分区摘要 · 居中矢量手柄热力图 · 右手分区摘要）→
+// 常用按键排行 + 一天中的操作分布（窄窗口时上下排）→ 摇杆与扳机分区 → 手柄常玩应用。
+
+import { Theme, Layout } from "../theme.slint";
+import {
+    Button, ButtonKind, ScrollView, PageHeader, EmptyState, Card, Label, Icon, Icons, IconButton,
+    Divider, VDivider, SegmentedControl, TabularNumber, ProgressBar, Keycap
+} from "../components.slint";
+import { KeyboardHeatLegend } from "../components/keyboard-heatmap.slint";
+import { KeyboardHour, HourBars, MouseStat } from "../components/keyboard-charts.slint";
+import { GamepadControl, GamepadHeatmap } from "../components/gamepad-heatmap.slint";
+
+/// 热力图主卡左右两侧的分区摘要行。
+export struct GamepadZoneStat {
+    label: string,
+    value: string,
+    sub: string,
+    level: int,
+}
+
+/// 常用按键排行的一行：键帽 + 角色名 + 横条 + 次数与占比。
+export struct GamepadRankRow {
+    keycap: string,
+    name: string,
+    count: string,
+    share: string,
+    /// 相对第一名（0–1）
+    value: float,
+}
+
+/// 手柄常玩应用的一行：应用名 + 横条 + 摇杆行程 + 按键数。
+export struct GamepadAppRow {
+    name: string,
+    count: string,
+    detail: string,
+    /// 相对第一名（0–1）
+    value: float,
+}
+
+/// 手柄统计页的数据与回调（Rust：`ui.global::<GamepadData>()`）。
+export global GamepadData {
+    in-out property <bool> loading: true;
+    in-out property <bool> has-data;
+    /// 0 = 日，1 = 周，2 = 月
+    in-out property <int> period;
+    /// 是否正在查看历史期间（控制「回到今天」和「下一期」可用状态）
+    in-out property <bool> past;
+    /// 键位标签风格：0 = Xbox，1 = PlayStation，2 = Switch
+    in-out property <int> layout-preset;
+    in-out property <string> range-label;
+
+    in-out property <float> total-buttons;
+    in-out property <string> buttons-line;
+
+    in-out property <[GamepadControl]> controls;
+    in-out property <[GamepadZoneStat]> left-zones;
+    in-out property <[GamepadZoneStat]> right-zones;
+    in-out property <string> top-button;
+
+    in-out property <[GamepadRankRow]> ranked-buttons;
+    in-out property <[KeyboardHour]> hours;
+    in-out property <string> peak-hour;
+
+    // 摇杆与扳机
+    in-out property <float> lstick-distance;
+    in-out property <int> lstick-decimals;
+    in-out property <string> lstick-unit: "m";
+    in-out property <string> lstick-detail;
+    in-out property <string> lstick-line;
+
+    in-out property <float> rstick-distance;
+    in-out property <int> rstick-decimals;
+    in-out property <string> rstick-unit: "m";
+    in-out property <string> rstick-detail;
+    in-out property <string> rstick-line;
+
+    in-out property <float> triggers;
+    in-out property <string> triggers-detail;
+    in-out property <string> triggers-line;
+
+    in-out property <[GamepadAppRow]> apps;
+
+    callback period-changed(int);
+    callback shift(int);
+    callback layout-changed(int);
+}
+
+/// 热力图侧翼单条分区指标（无多余卡片套娃，靠细线和热力点表达层级）。
+component ZoneItem inherits VerticalLayout {
+    in property <GamepadZoneStat> zone;
+    in property <bool> align-right;
+    in property <float> grow: 1;
+
+    spacing: 2px;
+
+    HorizontalLayout {
+        alignment: root.align-right ? end : start;
+        spacing: Theme.space-8;
+        if !root.align-right: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 3px;
+                background: Theme.heat-color(root.grow > 0 ? root.zone.level : 0);
+                border-width: root.zone.level == 0 ? 1px : 0px;
+                border-color: Theme.border-strong;
+                animate background { duration: Theme.dur-number; easing: Theme.ease; }
+            }
+        }
+        Label {
+            text: root.zone.label;
+            style: Theme.caption;
+            color: Theme.text-2;
+        }
+        if root.align-right: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 3px;
+                background: Theme.heat-color(root.grow > 0 ? root.zone.level : 0);
+                border-width: root.zone.level == 0 ? 1px : 0px;
+                border-color: Theme.border-strong;
+                animate background { duration: Theme.dur-number; easing: Theme.ease; }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        alignment: root.align-right ? end : start;
+        spacing: Theme.space-8;
+        Label {
+            text: root.zone.value;
+            style: Theme.body-strong;
+            color: Theme.text;
+        }
+        if root.zone.sub != "": Label {
+            text: root.zone.sub;
+            style: Theme.caption;
+            color: Theme.text-3;
+        }
+    }
+}
+
+component ZoneColumn inherits VerticalLayout {
+    in property <[GamepadZoneStat]> zones;
+    in property <bool> align-right;
+    in property <float> grow: 1;
+
+    width: 192px;
+    horizontal-stretch: 0;
+    alignment: center;
+    spacing: Theme.space-12;
+
+    for z[i] in root.zones: VerticalLayout {
+        spacing: Theme.space-12;
+        if i > 0: Divider { }
+        ZoneItem {
+            zone: z;
+            align-right: root.align-right;
+            grow: root.grow;
+        }
+    }
+}
+
+component ButtonRankPager inherits HorizontalLayout {
+    in property <int> count;
+    in-out property <int> offset;
+    spacing: Theme.space-8;
+    Label {
+        text: (root.offset + 1) + "–" + min(root.count, root.offset + 6) + " / " + root.count;
+        color: Theme.text-2;
+        style: Theme.caption;
+        horizontal-stretch: 1;
+    }
+    Button {
+        text: "上一页";
+        kind: ButtonKind.text;
+        enabled: root.offset > 0;
+        clicked => { root.offset = max(0, root.offset - 6); }
+    }
+    Button {
+        text: "下一页";
+        kind: ButtonKind.text;
+        enabled: root.offset + 6 < root.count;
+        clicked => { root.offset += 6; }
+    }
+}
+
+component TopButtonsCard inherits Card {
+    in property <float> grow;
+
+    property <int> offset;
+    property <int> size: GamepadData.ranked-buttons.length;
+    changed size => { if (root.offset >= root.size) { root.offset = 0; } }
+    title: "常用按键";
+    action-text: root.offset > 0 ? "回到前六" : "";
+    action-clicked => { root.offset = 0; }
+    flat: true;
+    spacing: Theme.space-8;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+
+    for i in min(6, max(0, root.size - root.offset)): HorizontalLayout {
+        property <GamepadRankRow> item: GamepadData.ranked-buttons[root.offset + i];
+        height: Theme.control-height;
+        spacing: Theme.space-12;
+
+        HorizontalLayout {
+            width: 124px;
+            spacing: Theme.space-8;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                Keycap { text: item.keycap; }
+            }
+            Label {
+                text: item.name;
+                style: Theme.caption;
+                color: Theme.text-2;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            ProgressBar {
+                value: item.value;
+                grow: root.grow;
+            }
+        }
+
+        Label {
+            text: item.count;
+            style: Theme.body-strong;
+            horizontal-alignment: right;
+            min-width: 48px;
+        }
+        Label {
+            text: item.share;
+            style: Theme.caption;
+            color: Theme.text-3;
+            horizontal-alignment: right;
+            min-width: 40px;
+        }
+    }
+
+    if root.size > 6: ButtonRankPager {
+        count: root.size;
+        offset <=> root.offset;
+    }
+    if GamepadData.ranked-buttons.length == 0: Label {
+        text: "这段时间还没按过手柄按键";
+        style: Theme.caption;
+        color: Theme.text-2;
+        min-height: 96px;
+        horizontal-alignment: center;
+    }
+    Rectangle { vertical-stretch: 1; }
+}
+
+component GamepadHoursCard inherits Card {
+    in property <float> grow;
+
+    title: "一天中的操作";
+    flat: true;
+    spacing: Theme.space-12;
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+
+    if GamepadData.peak-hour != "": Label {
+        text: GamepadData.peak-hour;
+        style: Theme.caption;
+        color: Theme.text-2;
+    }
+    HourBars {
+        hours: GamepadData.hours;
+        grow: root.grow;
+    }
+}
+
+component GamepadAppsCard inherits Card {
+    in property <float> grow;
+
+    title: "手柄常玩应用";
+    flat: true;
+    spacing: Theme.space-8;
+
+    for app in GamepadData.apps: HorizontalLayout {
+        height: Theme.control-height;
+        spacing: Theme.space-12;
+
+        Label {
+            width: 168px;
+            text: app.name;
+            style: Theme.body;
+            overflow: elide;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            ProgressBar {
+                value: app.value;
+                grow: root.grow;
+            }
+        }
+
+        Label {
+            text: app.detail;
+            style: Theme.caption;
+            color: Theme.text-3;
+            horizontal-alignment: right;
+            min-width: 112px;
+        }
+
+        Label {
+            text: app.count;
+            style: Theme.body-strong;
+            horizontal-alignment: right;
+            min-width: 64px;
+        }
+    }
+}
+
+export component GamepadPage {
+    in property <bool> active;
+
+    property <float> grow: 0;
+    property <bool> ready: root.active && !GamepadData.loading && GamepadData.has-data;
+    property <bool> show-data: !GamepadData.loading && GamepadData.has-data;
+    property <bool> show-flanks: Layout.content-width >= 920px;
+    animate grow { duration: Theme.move-number; easing: Theme.ease; }
+
+    init => {
+        if (root.ready) { root.grow = 1; }
+    }
+    changed ready => {
+        if (root.ready && root.grow < 1) { root.grow = 1; }
+    }
+
+    moving := Timer {
+        running: false;
+        interval: Theme.dur-state;
+        triggered => { self.running = false; }
+    }
+
+    ScrollView {
+        scrolled => {
+            moving.running = true;
+            moving.restart();
+        }
+
+        PageHeader {
+            title: "手柄统计";
+            subtitle: GamepadData.range-label;
+
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                horizontal-stretch: 0;
+                spacing: Theme.space-4;
+                alignment: center;
+                IconButton { icon: Icons.chevron-left; tooltip: "上一期"; clicked => { GamepadData.shift(-1); } }
+                Button { text: "回到今天"; kind: ButtonKind.text; enabled: GamepadData.past; clicked => { GamepadData.shift(0); } }
+                IconButton { icon: Icons.chevron-right; tooltip: "下一期"; enabled: GamepadData.past; clicked => { GamepadData.shift(1); } }
+            }
+
+            SegmentedControl {
+                items: ["日", "周", "月"];
+                segment-width: 56px;
+                current-index <=> GamepadData.period;
+                changed(i) => { GamepadData.period-changed(i); }
+            }
+
+            if root.show-data: VerticalLayout {
+                alignment: center;
+                spacing: 0;
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.space-4;
+                    TabularNumber {
+                        value: GamepadData.total-buttons * root.grow;
+                        style: Theme.display;
+                        animated: root.grow >= 1;
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        padding-bottom: Theme.space-8;
+                        Label {
+                            text: "次按键";
+                            style: Theme.body;
+                            color: Theme.text-2;
+                        }
+                    }
+                }
+                Label {
+                    text: GamepadData.buttons-line;
+                    style: Theme.caption;
+                    color: Theme.text-2;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+
+        if !GamepadData.loading && !GamepadData.has-data: EmptyState {
+            title: "这段时间手柄在歇着";
+            message: "连上手柄玩一会儿，按键热力图和摇杆行程就会一点点亮起来";
+            animate: root.active;
+        }
+
+        if root.show-data: Card {
+            flat: true;
+            spacing: Theme.space-16;
+
+            HorizontalLayout {
+                spacing: Theme.space-16;
+                cross-axis-alignment: center;
+                Label {
+                    text: "按键热力图";
+                    style: Theme.heading;
+                    horizontal-stretch: 1;
+                }
+                SegmentedControl {
+                    items: ["Xbox", "PS", "Switch"];
+                    segment-width: 58px;
+                    current-index <=> GamepadData.layout-preset;
+                    changed(i) => { GamepadData.layout-changed(i); }
+                }
+                KeyboardHeatLegend { }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-24;
+                alignment: center;
+
+                if root.show-flanks: ZoneColumn {
+                    zones: GamepadData.left-zones;
+                    align-right: true;
+                    grow: root.grow;
+                }
+
+                GamepadHeatmap {
+                    clip: true;
+                    cache-rendering-hint: root.grow >= 1 && self.width <= 4096phx;
+                    scrolling: moving.running;
+                    controls: GamepadData.controls;
+                    available-width: root.show-flanks
+                        ? max(360px, Layout.content-width - 432px)
+                        : Layout.content-width;
+                    grow: root.grow;
+                }
+
+                if root.show-flanks: ZoneColumn {
+                    zones: GamepadData.right-zones;
+                    align-right: false;
+                    grow: root.grow;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: Theme.space-8;
+                Icon {
+                    source: Icons.eye;
+                    size: Theme.icon-size-sm;
+                    color: Theme.text-2;
+                    y: (parent.height - self.height) / 2;
+                }
+                Label {
+                    text: "只统计按键次数与摇杆行程，不记录按键顺序（支持 XInput 手柄）";
+                    style: Theme.caption;
+                    color: Theme.text-2;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Label {
+                    text: GamepadData.top-button;
+                    style: Theme.caption;
+                    color: Theme.text-2;
+                }
+            }
+        }
+
+        if root.show-data && !Layout.compact: HorizontalLayout {
+            spacing: Theme.space-32;
+            TopButtonsCard { grow: root.grow; }
+            GamepadHoursCard { grow: root.grow; }
+        }
+        if root.show-data && Layout.compact: TopButtonsCard { grow: root.grow; }
+        if root.show-data && Layout.compact: GamepadHoursCard { grow: root.grow; }
+
+        if root.show-data: Card {
+            title: "摇杆与扳机";
+            flat: true;
+            spacing: Theme.space-16;
+
+            HorizontalLayout {
+                spacing: Theme.space-20;
+
+                MouseStat {
+                    icon: Icons.move;
+                    label: "左摇杆";
+                    value: GamepadData.lstick-distance;
+                    decimals: GamepadData.lstick-decimals;
+                    unit: GamepadData.lstick-unit;
+                    detail: GamepadData.lstick-detail;
+                    line: GamepadData.lstick-line;
+                    grow: root.grow;
+                }
+                VDivider { }
+                MouseStat {
+                    icon: Icons.crosshair;
+                    label: "右摇杆";
+                    value: GamepadData.rstick-distance;
+                    decimals: GamepadData.rstick-decimals;
+                    unit: GamepadData.rstick-unit;
+                    detail: GamepadData.rstick-detail;
+                    line: GamepadData.rstick-line;
+                    grow: root.grow;
+                }
+                VDivider { }
+                MouseStat {
+                    icon: Icons.gamepad-2;
+                    label: "扳机";
+                    value: GamepadData.triggers;
+                    unit: "次";
+                    detail: GamepadData.triggers-detail;
+                    line: GamepadData.triggers-line;
+                    grow: root.grow;
+                }
+            }
+        }
+
+        if root.show-data && GamepadData.apps.length > 0: GamepadAppsCard {
+            grow: root.grow;
+        }
+    }
+}

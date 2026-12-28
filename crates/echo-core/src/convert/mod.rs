@@ -274,6 +274,42 @@ const CLICK_TEMPLATES: &[&str] = &[
     "要是按门铃，我得跑 {n} 趟",
     "挨个点歌，能点上 {n} 首",
 ];
+const GAMEPAD_BUTTON_TEMPLATES: &[Conv] = &[
+    ("按这手速，够打完 {n} 场高强度 Boss 战", |b| {
+        (b as f64 / 300.0).floor()
+    }),
+    ("换成音游谱面，够敲完 {n} 首完整曲目", |b| {
+        (b as f64 / 500.0).floor()
+    }),
+    ("要是搓格斗连招，够打出 {n} 套大招", |b| {
+        (b as f64 / 12.0).floor()
+    }),
+    ("这 {n} 下按键，每一声都算数", |b| b as f64),
+    (
+        "放在街机厅里，够热闹地打上 {n} 个回合",
+        |b| (b as f64 / 120.0).floor(),
+    ),
+];
+const GAMEPAD_STICK_TEMPLATES: &[Conv] = &[
+    ("大拇指在摇杆上划过 {n} 米", |mm| {
+        mm as f64 / 1000.0
+    }),
+    ("把摇杆轨迹拉直，够绕操场 {n} 圈", track_laps),
+    ("拇指走过的路，约有 {n} 辆公交车长", |mm| {
+        mm as f64 / BUS_MM
+    }),
+    ("方寸摇杆里，划出了 {n} 米的路程", |mm| {
+        mm as f64 / 1000.0
+    }),
+    ("差不多有 {n} 个足球场那么长", football_pitches),
+];
+const GAMEPAD_TRIGGER_TEMPLATES: &[&str] = &[
+    "扳机一共扣了 {n} 下",
+    "要是踩油门，已经猛踩了 {n} 脚",
+    "换成拉弓射箭，已经拉满 {n} 次弦",
+    "像按快门一样，干脆利落扣了 {n} 下",
+    "每一次扣动，都稳稳记下了（共 {n} 次）",
+];
 
 /// 不足一个单位时改用更小的比喻，避免「0 页」「0.1 趟」。
 fn pick_fn(templates: &[Conv], v: i64, day: Date, offset: u64) -> Option<String> {
@@ -386,6 +422,95 @@ pub fn pick_clicks(clicks: i64, day: Date) -> String {
         .to_string();
     }
     pick_template(CLICK_TEMPLATES, day, 4, &format_count(clicks))
+}
+
+/// 手柄按键总数换算成一句话。
+pub fn pick_gamepad_buttons(buttons: i64, day: Date) -> String {
+    if buttons <= 0 {
+        return daily(
+            &["手柄今天还在歇着", "手柄还没被唤醒", "今天还没碰过手柄"],
+            day,
+            7,
+        )
+        .to_string();
+    }
+    if buttons < 12 {
+        return daily(
+            &["手柄刚醒过来", "听见第一声按键响了", "刚拿起手柄热热身"],
+            day,
+            7,
+        )
+        .to_string();
+    }
+    pick_fn(GAMEPAD_BUTTON_TEMPLATES, buttons, day, 7).unwrap_or_else(|| {
+        pick_template(
+            &[
+                "一共按了 {n} 下，刚进入状态",
+                "热身了 {n} 下按键",
+                "顺手按了 {n} 下",
+            ],
+            day,
+            7,
+            &format_count(buttons),
+        )
+    })
+}
+
+/// 手柄摇杆行程（毫米）换算成一句话。
+pub fn pick_gamepad_stick(mm: i64, day: Date) -> String {
+    if mm <= 0 {
+        return daily(
+            &["摇杆还稳稳停在正中", "摇杆今天还没推过", "大拇指还在歇着"],
+            day,
+            8,
+        )
+        .to_string();
+    }
+    if mm < 1000 {
+        return pick_template(
+            &[
+                "大拇指轻轻推了约 {n} 厘米",
+                "摇杆小试牛刀，划了约 {n} 厘米",
+                "推了约 {n} 厘米，刚找准方向",
+            ],
+            day,
+            8,
+            &format_amount(mm as f64 / 10.0),
+        );
+    }
+    pick_fn(GAMEPAD_STICK_TEMPLATES, mm, day, 8).unwrap_or_else(|| {
+        pick_template(
+            &[
+                "大拇指在摇杆上划过 {n} 米",
+                "推着摇杆走了约 {n} 米",
+                "摇杆轨迹展开约 {n} 米",
+            ],
+            day,
+            8,
+            &format_amount(mm as f64 / 1000.0),
+        )
+    })
+}
+
+/// 手柄扳机拉动次数换算成一句话。
+pub fn pick_gamepad_triggers(pulls: i64, day: Date) -> String {
+    if pulls <= 0 {
+        return daily(
+            &["扳机今天还没扣过", "食指还停在肩键上歇着", "扳机一直很安静"],
+            day,
+            9,
+        )
+        .to_string();
+    }
+    if pulls == 1 {
+        return daily(
+            &["清脆地扣下第一下", "试了试扳机手感", "扣动第一下扳机"],
+            day,
+            9,
+        )
+        .to_string();
+    }
+    pick_template(GAMEPAD_TRIGGER_TEMPLATES, day, 9, &format_count(pulls))
 }
 
 /// 屏幕时间换算成一句话（电影 / 歌曲）。

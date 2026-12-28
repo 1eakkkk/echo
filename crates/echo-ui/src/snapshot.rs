@@ -103,6 +103,7 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
             "home",
             "screen",
             "keyboard",
+            "gamepad",
             "notifications",
             "settings",
             "achievements",
@@ -152,6 +153,7 @@ fn page_of(name: &str) -> Option<Page> {
         "home" => Page::Home,
         "screen" => Page::Screen,
         "keyboard" => Page::Keyboard,
+        "gamepad" => Page::Gamepad,
         "notifications" => Page::Notifications,
         "settings" | "settings-record" | "settings-privacy" | "settings-about" | "developer" => {
             Page::Settings

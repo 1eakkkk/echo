@@ -21,6 +21,8 @@ pub const DATA_TABLES: &[&str] = &[
     "input_minute",
     "key_hour",
     "shortcut_day",
+    "gamepad_minute",
+    "gamepad_button_hour",
     "sys_event",
     "achievement",
     "ritual_log",

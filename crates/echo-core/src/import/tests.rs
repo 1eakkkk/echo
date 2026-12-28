@@ -110,6 +110,7 @@ fn seed_source() -> Db {
                     kind: SysEventKind::Lock,
                 },
             ],
+            ..Default::default()
         },
     );
     db.mark_ritual("2026-12-11", "morning").unwrap();

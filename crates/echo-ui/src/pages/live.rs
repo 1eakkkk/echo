@@ -62,7 +62,7 @@ pub(super) fn subscribe(ui: &AppWindow, ctx: &AppCtx, page: Page, refresh: fn())
             return;
         }
         let ui = ui.clone();
-        let inputs = matches!(page, Page::Home | Page::Keyboard);
+        let inputs = matches!(page, Page::Home | Page::Keyboard | Page::Gamepad);
         let interval = Duration::from_millis(if inputs { 250 } else { 1000 });
         let mut schedule = Schedule {
             input: inputs.then(last_input).flatten(),

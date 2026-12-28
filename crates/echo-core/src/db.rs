@@ -109,6 +109,26 @@ CREATE TABLE import_icon (
   app TEXT NOT NULL, png BLOB NOT NULL, PRIMARY KEY (batch, app)
 ) WITHOUT ROWID;
 "#,
+    // v4：手柄统计（分钟 × 应用汇总 + 小时 × 按键分布，无顺序）
+    r#"
+CREATE TABLE gamepad_minute (
+  minute_ts INTEGER NOT NULL,
+  app_id    INTEGER NOT NULL,
+  buttons   INTEGER NOT NULL DEFAULT 0,
+  lstick_mm INTEGER NOT NULL DEFAULT 0,
+  rstick_mm INTEGER NOT NULL DEFAULT 0,
+  lt_pulls  INTEGER NOT NULL DEFAULT 0,
+  rt_pulls  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (minute_ts, app_id)
+) WITHOUT ROWID;
+
+CREATE TABLE gamepad_button_hour (
+  hour_ts INTEGER NOT NULL,
+  button  INTEGER NOT NULL,
+  count   INTEGER NOT NULL,
+  PRIMARY KEY (hour_ts, button)
+) WITHOUT ROWID;
+"#,
 ];
 
 #[derive(Debug)]
@@ -434,6 +454,39 @@ impl Db {
             )?;
             for s in batch.shortcuts.iter().filter(|s| s.count != 0) {
                 stmt.execute(params![s.day, s.combo, s.count])?;
+            }
+        }
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO gamepad_minute(minute_ts, app_id, buttons, lstick_mm, rstick_mm, lt_pulls, rt_pulls)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(minute_ts, app_id) DO UPDATE SET
+                   buttons = buttons + excluded.buttons,
+                   lstick_mm = lstick_mm + excluded.lstick_mm,
+                   rstick_mm = rstick_mm + excluded.rstick_mm,
+                   lt_pulls = lt_pulls + excluded.lt_pulls,
+                   rt_pulls = rt_pulls + excluded.rt_pulls",
+            )?;
+            for m in batch.gamepad_input.iter().filter(|m| !m.counts.is_zero()) {
+                let c = &m.counts;
+                stmt.execute(params![
+                    m.minute_ts,
+                    m.app_id,
+                    c.buttons,
+                    c.lstick_mm,
+                    c.rstick_mm,
+                    c.lt_pulls,
+                    c.rt_pulls
+                ])?;
+            }
+        }
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO gamepad_button_hour(hour_ts, button, count) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(hour_ts, button) DO UPDATE SET count = count + excluded.count",
+            )?;
+            for b in batch.gamepad_button_hours.iter().filter(|b| b.count != 0) {
+                stmt.execute(params![b.hour_ts, b.button, b.count])?;
             }
         }
         {

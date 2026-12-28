@@ -1,0 +1,268 @@
+// 手柄统计页：精致工业矢量风格手柄热力图（与键盘热力图共用 5 档 Theme.heat-color 和底唇按压手感）。
+//
+// 坐标系：18.0u × 11.5u，与背景矢量路径的 360 × 230 viewBox 严格 1:20 对齐；
+// 机身包含外轮廓底唇、主壳体、握把分区细线、顶部肩键护槽、双摇杆凹槽、十字键圆盘与中央 Guide 徽记。
+// 颜色全部来自 Theme token，不写字面色值。
+
+import { Theme } from "../theme.slint";
+import { Tooltip } from "tooltip.slint";
+
+/// 手柄热力图上的一个可交互控件（位置 / 尺寸单位为 u，画布 18u × 11.5u）。
+export struct GamepadControl {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    label: string,
+    /// 0 = 没按过，1–4 按本期最热按键分档
+    level: int,
+    tip: string,
+    /// 圆形 / 胶囊形（动作键、摇杆帽、View / Menu）
+    round: bool,
+    /// 摇杆帽（带内环刻度，区分于普通按键）
+    stick: bool,
+    /// 顶部扳机 / 肩键（使用贴合机身的圆角）
+    shoulder: bool,
+}
+
+export component GamepadHeatmap inherits Rectangle {
+    in property <[GamepadControl]> controls;
+    in property <bool> scrolling;
+    in property <length> available-width;
+    /// 入场进度（0 → 1）；为 0 时全部显示成 0 档，变成 1 时颜色 400ms 渐变到真实档位
+    in property <float> grow: 1;
+
+    property <float> width-u: 18.0;
+    property <float> height-u: 11.5;
+    /// 1u 上限，宽屏时保持恰当的实体比例（18 × 28 = 504px）
+    property <length> max-unit: 28px;
+    property <length> unit: min(root.max-unit, root.available-width / root.width-u);
+    property <length> board-width: root.width-u * root.unit;
+    property <length> offset-x: max(0px, (root.available-width - root.board-width) / 2);
+
+    width: root.available-width;
+    height: root.height-u * root.unit;
+
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: "手柄按键热力图";
+
+    // 1. 顶部肩键底座（紧贴 LT/LB 与 RT/RB 后缘，衔接机身肩部）
+    Path {
+        x: root.offset-x;
+        y: 0px;
+        width: root.board-width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 360;
+        viewbox-height: 230;
+        fill: Theme.surface;
+        stroke: Theme.border;
+        stroke-width: 1px;
+        commands: "M 58 48 C 60 34 67 26 82 26 L 114 26 C 122 26 126 35 128 46 L 232 46 C 234 35 238 26 246 26 L 278 26 C 293 26 300 34 302 48 Z";
+    }
+
+    // 2. 机身底唇（3px 实体厚度，呼应 Echo 的纸板卡片与键帽底唇语言）
+    Path {
+        x: root.offset-x;
+        y: 3px;
+        width: root.board-width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 360;
+        viewbox-height: 230;
+        fill: Theme.border-strong;
+        commands: "M 82 46 C 145 43 215 43 278 46 C 308 46 326 60 333 90 C 340 120 349 162 344 192 C 340 214 324 224 304 221 C 286 218 274 202 261 182 C 252 169 242 164 224 164 L 136 164 C 118 164 108 169 99 182 C 86 202 74 218 56 221 C 36 224 20 214 16 192 C 11 162 20 120 27 90 C 34 60 52 46 82 46 Z";
+    }
+
+    // 3. 手柄主壳体（对称人体工学轮廓）
+    Path {
+        x: root.offset-x;
+        y: 0px;
+        width: root.board-width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 360;
+        viewbox-height: 230;
+        fill: Theme.surface-2;
+        stroke: Theme.border-strong;
+        stroke-width: 1px;
+        commands: "M 82 46 C 145 43 215 43 278 46 C 308 46 326 60 333 90 C 340 120 349 162 344 192 C 340 214 324 224 304 221 C 286 218 274 202 261 182 C 252 169 242 164 224 164 L 136 164 C 118 164 108 169 99 182 C 86 202 74 218 56 221 C 36 224 20 214 16 192 C 11 162 20 120 27 90 C 34 60 52 46 82 46 Z";
+    }
+
+    // 4. 握把合模线 & 顶部接口微槽（克制的工业线条，增强机身结构感）
+    Path {
+        x: root.offset-x;
+        y: 0px;
+        width: root.board-width;
+        height: root.height;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 360;
+        viewbox-height: 230;
+        fill: Theme.transparent;
+        stroke: Theme.border;
+        stroke-width: 1px;
+        commands: "M 24 128 C 44 134 60 156 71 200 M 336 128 C 316 134 300 156 289 200 M 164 45 L 164 50 L 196 50 L 196 45";
+    }
+
+    // 5. 左摇杆凹槽（圆心 4.5u, 4.7u，直径 2.5u）
+    Rectangle {
+        x: root.offset-x + 3.25 * root.unit;
+        y: 3.45 * root.unit;
+        width: 2.5 * root.unit;
+        height: 2.5 * root.unit;
+        border-radius: self.width / 2;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+    }
+
+    // 6. 右摇杆凹槽（圆心 11.3u, 6.7u，直径 2.5u）
+    Rectangle {
+        x: root.offset-x + 10.05 * root.unit;
+        y: 5.45 * root.unit;
+        width: 2.5 * root.unit;
+        height: 2.5 * root.unit;
+        border-radius: self.width / 2;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+    }
+
+    // 7. 十字键圆盘凹槽（圆心 6.7u, 6.7u，与右摇杆完全对称）
+    Rectangle {
+        x: root.offset-x + 5.35 * root.unit;
+        y: 5.35 * root.unit;
+        width: 2.7 * root.unit;
+        height: 2.7 * root.unit;
+        border-radius: self.width / 2;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+    }
+
+    // 十字键中心桥接（把四个方向臂连成一个整体十字）
+    Rectangle {
+        x: root.offset-x + 6.32 * root.unit;
+        y: 6.32 * root.unit;
+        width: 0.76 * root.unit;
+        height: 0.76 * root.unit;
+        border-radius: 2px;
+        background: Theme.surface-2;
+    }
+
+    // 8. 右侧动作键簇微弱导引环（圆心 13.5u, 4.7u，与左摇杆对称）
+    Rectangle {
+        x: root.offset-x + 11.8 * root.unit;
+        y: 3.0 * root.unit;
+        width: 3.4 * root.unit;
+        height: 3.4 * root.unit;
+        border-radius: self.width / 2;
+        background: Theme.transparent;
+        border-width: 1px;
+        border-color: Theme.border;
+        opacity: 0.65;
+    }
+
+    // 9. 中央 Guide 徽记（双环几何，不花哨）
+    Rectangle {
+        x: root.offset-x + 8.45 * root.unit;
+        y: 3.05 * root.unit;
+        width: 1.1 * root.unit;
+        height: 1.1 * root.unit;
+        border-radius: self.width / 2;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: parent.width * 0.44;
+            height: parent.height * 0.44;
+            border-radius: self.width / 2;
+            background: Theme.transparent;
+            border-width: 1.5px;
+            border-color: Theme.text-3;
+            opacity: 0.55;
+        }
+    }
+
+    // 10. 16 个可交互热力按键
+    for ctrl in root.controls: btn := Rectangle {
+        property <int> level: root.grow > 0 ? ctrl.level : 0;
+        property <color> face: Theme.heat-color(self.level);
+        property <length> lip: ctrl.shoulder ? 2.5px : 3px;
+        property <length> radius: ctrl.round
+            ? min(self.width, self.height - self.lip) / 2
+            : ctrl.shoulder ? Theme.radius-md : Theme.radius-xs;
+
+        x: root.offset-x + ctrl.x * root.unit;
+        y: ctrl.y * root.unit;
+        width: ctrl.w * root.unit;
+        height: ctrl.h * root.unit;
+
+        accessible-role: AccessibleRole.text;
+        accessible-label: ctrl.tip;
+
+        // 底唇
+        Rectangle {
+            y: parent.lip;
+            height: parent.height - parent.lip;
+            border-radius: parent.radius;
+            background: parent.level == 0 ? Theme.border-strong : parent.face.darker(Theme.dark ? 0.3 : 0.16);
+            animate background { duration: Theme.dur-number; easing: Theme.ease; }
+        }
+
+        // 顶面键帽
+        cap := Rectangle {
+            property <int> parent-level: btn.level;
+            y: !root.scrolling && ta.has-hover ? parent.lip - 1px : 0px;
+            height: parent.height - parent.lip;
+            border-radius: parent.radius;
+            background: parent.level == 0 ? Theme.surface : parent.face;
+            border-width: parent.level == 0 ? 1px : 0px;
+            border-color: Theme.border-strong;
+            animate background { duration: Theme.dur-number; easing: Theme.ease; }
+            animate y { duration: 60ms; easing: Theme.ease; }
+
+            // 摇杆帽内凹纹理环
+            if ctrl.stick: Rectangle {
+                x: 4px;
+                y: 4px;
+                width: max(0px, parent.width - 8px);
+                height: max(0px, parent.height - 8px);
+                border-radius: self.width / 2;
+                border-width: 1px;
+                border-color: cap.parent-level >= 3
+                    ? Theme.on-accent.with-alpha(0.35)
+                    : Theme.border-strong;
+            }
+
+            Text {
+                x: 1px;
+                width: parent.width - 2px;
+                height: parent.height;
+                text: ctrl.label;
+                font-size: (ctrl.w <= 0.9 || ctrl.h <= 0.8) ? 10px : Theme.caption.size;
+                font-weight: Theme.weight-semibold;
+                color: cap.parent-level >= 3 ? Theme.on-accent
+                    : cap.parent-level == 0 ? Theme.text-2
+                    : Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+                animate color { duration: Theme.dur-number; easing: Theme.ease; }
+            }
+        }
+
+        ta := TouchArea { }
+        Tooltip {
+            text: ctrl.tip;
+            active: !root.scrolling && ta.has-hover;
+        }
+    }
+}

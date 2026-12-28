@@ -9,6 +9,7 @@ import { NavItem, NavMotion, TitleBar, Chrome, Icons, TooltipLayer, TooltipState
 import { HomePage, HomeData } from "pages/home.slint";
 import { ScreenPage, ScreenData } from "pages/screen.slint";
 import { KeyboardPage, KeyboardData } from "pages/keyboard.slint";
+import { GamepadPage, GamepadData } from "pages/gamepad.slint";
 import { NotificationsPage, NotificationsData } from "pages/notifications.slint";
 import { SettingsPage, SettingsData } from "pages/settings.slint";
 import { MigrationData } from "pages/migration.slint";
@@ -24,7 +25,7 @@ export { AppPickerData, AppChoice } from "pages/settings-parts.slint";
 export { Timeline, TimelineSegment } from "components/timeline.slint";
 
 export { Theme, DeveloperData, Layout, Page, Router, Chrome, TooltipState }
-export { HomeData, ScreenData, KeyboardData, NotificationsData, SettingsData }
+export { HomeData, ScreenData, KeyboardData, GamepadData, NotificationsData, SettingsData }
 // 报告页的数据；ReportRenderWindow 给 `--render-report` 子进程离屏出图用
 export { ReportData, ReportRenderWindow, ReportLongRenderWindow }
 // 成就墙 / 庆祝卡片；设置页的生日（节日彩蛋）
@@ -37,13 +38,14 @@ component Sidebar inherits Rectangle {
     background: Theme.bg-sidebar;
     width: Theme.sidebar-width;
 
-    /// 当前页对应的导航项：0–3 上方四项，4 设置，-1 没有（不会出现，兜底）
+    /// 当前页对应的导航项：0–4 上方五项，5 设置，-1 没有（不会出现，兜底）
     property <int> selected: Router.current == Page.home || Router.current == Page.achievements
         || (Router.current == Page.report && ReportData.back-page == Page.home) ? 0
         : Router.current == Page.screen || (Router.current == Page.report && ReportData.back-page == Page.screen) ? 1
         : Router.current == Page.keyboard ? 2
-        : Router.current == Page.notifications ? 3
-        : Router.current == Page.settings ? 4
+        : Router.current == Page.gamepad ? 3
+        : Router.current == Page.notifications ? 4
+        : Router.current == Page.settings ? 5
         : -1;
 
     // 选中底色是一块共享的指示块，换页时从上一项滑到新的一项（系统关闭动画效果时直接跳过去）。
@@ -51,7 +53,7 @@ component Sidebar inherits Rectangle {
         x: Theme.space-8;
         width: root.width - 2 * Theme.space-8;
         height: Theme.nav-item-height;
-        y: root.selected == 4 ? settings-item.y
+        y: root.selected == 5 ? settings-item.y
             : group.y + max(0, root.selected) * (Theme.nav-item-height + Theme.space-4);
         visible: root.selected >= 0;
         border-radius: Theme.radius-md;
@@ -94,11 +96,19 @@ component Sidebar inherits Rectangle {
                 clicked => { Router.go(Page.keyboard); }
             }
             NavItem {
+                icon: Icons.gamepad-2;
+                motion: NavMotion.tilt;
+                text: "手柄统计";
+                shortcut: "Ctrl+4";
+                selected: root.selected == 3;
+                clicked => { Router.go(Page.gamepad); }
+            }
+            NavItem {
                 icon: Icons.bell;
                 motion: NavMotion.ring;
                 text: "通知管理";
-                shortcut: "Ctrl+4";
-                selected: root.selected == 3;
+                shortcut: "Ctrl+5";
+                selected: root.selected == 4;
                 clicked => { Router.go(Page.notifications); }
             }
         }
@@ -117,7 +127,7 @@ component Sidebar inherits Rectangle {
             motion: NavMotion.spin;
             text: "设置";
             shortcut: "Ctrl+,";
-            selected: root.selected == 4;
+            selected: root.selected == 5;
             clicked => { Router.go(Page.settings); }
         }
     }
@@ -189,7 +199,8 @@ export component AppWindow inherits Window {
                 if (event.text == "1") { Router.go(Page.home); return accept; }
                 if (event.text == "2") { Router.go(Page.screen); return accept; }
                 if (event.text == "3") { Router.go(Page.keyboard); return accept; }
-                if (event.text == "4") { Router.go(Page.notifications); return accept; }
+                if (event.text == "4") { Router.go(Page.gamepad); return accept; }
+                if (event.text == "5") { Router.go(Page.notifications); return accept; }
                 if (event.text == ",") { Router.go(Page.settings); return accept; }
             }
             if (event.text == Key.Escape) {
@@ -229,6 +240,10 @@ export component AppWindow inherits Window {
                     PageHost {
                         active: Router.current == Page.keyboard;
                         KeyboardPage { width: 100%; height: 100%; active: Router.current == Page.keyboard; }
+                    }
+                    PageHost {
+                        active: Router.current == Page.gamepad;
+                        GamepadPage { width: 100%; height: 100%; active: Router.current == Page.gamepad; }
                     }
                     PageHost {
                         active: Router.current == Page.notifications;

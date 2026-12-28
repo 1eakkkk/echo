@@ -54,6 +54,7 @@ pub fn page_for(page: &str) -> Page {
     match page.split('/').next().unwrap_or_default() {
         "screen" => Page::Screen,
         "keyboard" => Page::Keyboard,
+        "gamepad" => Page::Gamepad,
         "notifications" => Page::Notifications,
         "settings" => Page::Settings,
         "achievements" => Page::Achievements,
@@ -207,6 +208,7 @@ mod tests {
         assert!(!valid_page("a b"));
         assert!(!valid_page(&"a".repeat(65)));
         assert_eq!(page_for("report/weekly"), Page::Report);
+        assert_eq!(page_for("gamepad"), Page::Gamepad);
         assert_eq!(page_for("nope"), Page::Home);
         assert_eq!(page_for("settings"), Page::Settings);
     }

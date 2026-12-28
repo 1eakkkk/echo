@@ -92,6 +92,8 @@ pub struct ImportSummary {
     pub input_minutes: usize,
     pub key_hours: usize,
     pub shortcuts: usize,
+    pub gamepad_minutes: usize,
+    pub gamepad_button_hours: usize,
     pub sys_events: usize,
     pub achievements: usize,
     pub rituals: usize,
@@ -127,6 +129,10 @@ struct Tables {
     input_minute: Vec<InputRow>,
     key_hour: Vec<KeyHourRow>,
     shortcut_day: Vec<ShortcutRow>,
+    #[serde(default)]
+    gamepad_minute: Vec<GamepadMinuteRow>,
+    #[serde(default)]
+    gamepad_button_hour: Vec<GamepadButtonHourRow>,
     sys_event: Vec<SysEventRow>,
     achievement: Vec<AchievementRow>,
     ritual_log: Vec<RitualRow>,
@@ -201,6 +207,28 @@ struct KeyHourRow {
 struct ShortcutRow {
     day: String,
     combo: String,
+    count: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GamepadMinuteRow {
+    #[serde(rename = "minute_ts")]
+    minute: i64,
+    app_id: i64,
+    buttons: i64,
+    lstick_mm: i64,
+    rstick_mm: i64,
+    lt_pulls: i64,
+    rt_pulls: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GamepadButtonHourRow {
+    #[serde(rename = "hour_ts")]
+    hour: i64,
+    button: i64,
     count: i64,
 }
 
@@ -371,6 +399,26 @@ impl Export {
             "快捷键记录无效",
         )?;
         check(
+            t.gamepad_minute.iter().all(|r| {
+                ids.contains(&r.app_id)
+                    && ts(r.minute)
+                    && r.minute % 60 == 0
+                    && [r.buttons, r.lstick_mm, r.rstick_mm, r.lt_pulls, r.rt_pulls]
+                        .into_iter()
+                        .all(count)
+            }),
+            "手柄分钟输入时间、应用引用或计数无效",
+        )?;
+        check(
+            t.gamepad_button_hour.iter().all(|r| {
+                ts(r.hour)
+                    && r.hour % 60 == 0
+                    && (0..crate::model::GamepadButton::COUNT as i64).contains(&r.button)
+                    && count(r.count)
+            }),
+            "手柄按键时间、键码或计数无效",
+        )?;
+        check(
             t.sys_event
                 .iter()
                 .all(|r| ts(r.ts) && crate::model::SysEventKind::from_i64(r.kind).is_some()),
@@ -462,6 +510,15 @@ impl PreparedImport {
         s.shortcuts = s.track(tx, "shortcut_day", t.shortcut_day.len(), || {
             merge_shortcuts(tx, &t.shortcut_day)
         })?;
+        s.gamepad_minutes = s.track(tx, "gamepad_minute", t.gamepad_minute.len(), || {
+            merge_gamepad_input(tx, &map, &t.gamepad_minute)
+        })?;
+        s.gamepad_button_hours = s.track(
+            tx,
+            "gamepad_button_hour",
+            t.gamepad_button_hour.len(),
+            || merge_gamepad_button_hours(tx, &t.gamepad_button_hour),
+        )?;
         s.sys_events = s.track(tx, "sys_event", t.sys_event.len(), || {
             merge_sys_events(tx, &t.sys_event)
         })?;
@@ -717,6 +774,52 @@ fn merge_shortcuts(tx: &Transaction, rows: &[ShortcutRow]) -> Result<(), ImportE
     )?;
     for row in rows {
         stmt.execute(params![row.day, row.combo, row.count])?;
+    }
+    Ok(())
+}
+
+fn merge_gamepad_input(
+    tx: &Transaction,
+    map: &HashMap<i64, AppId>,
+    rows: &[GamepadMinuteRow],
+) -> Result<(), ImportError> {
+    let mut stmt = tx.prepare_cached(
+        "INSERT INTO gamepad_minute(minute_ts, app_id, buttons, lstick_mm, rstick_mm, lt_pulls, rt_pulls)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(minute_ts, app_id) DO UPDATE SET
+           buttons = MAX(buttons, excluded.buttons),
+           lstick_mm = MAX(lstick_mm, excluded.lstick_mm),
+           rstick_mm = MAX(rstick_mm, excluded.rstick_mm),
+           lt_pulls = MAX(lt_pulls, excluded.lt_pulls),
+           rt_pulls = MAX(rt_pulls, excluded.rt_pulls)
+         WHERE buttons<excluded.buttons OR lstick_mm<excluded.lstick_mm OR rstick_mm<excluded.rstick_mm
+            OR lt_pulls<excluded.lt_pulls OR rt_pulls<excluded.rt_pulls",
+    )?;
+    for row in rows {
+        let app = map[&row.app_id];
+        stmt.execute(params![
+            row.minute,
+            app,
+            row.buttons,
+            row.lstick_mm,
+            row.rstick_mm,
+            row.lt_pulls,
+            row.rt_pulls,
+        ])?;
+    }
+    Ok(())
+}
+
+fn merge_gamepad_button_hours(
+    tx: &Transaction,
+    rows: &[GamepadButtonHourRow],
+) -> Result<(), ImportError> {
+    let mut stmt = tx.prepare_cached(
+        "INSERT INTO gamepad_button_hour(hour_ts, button, count) VALUES (?1, ?2, ?3)
+         ON CONFLICT(hour_ts, button) DO UPDATE SET count = MAX(count, excluded.count) WHERE count<excluded.count",
+    )?;
+    for row in rows {
+        stmt.execute(params![row.hour, row.button, row.count])?;
     }
     Ok(())
 }

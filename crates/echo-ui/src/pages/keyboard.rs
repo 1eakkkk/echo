@@ -4,9 +4,9 @@
 //! 合并 daemon 未落盘的增量，整理成 [`view::KeyboardView`]，再用 `slint::invoke_from_event_loop`
 //! 交回界面线程写入 `KeyboardData`。隐私：只有「键码 × 小时」的计数，没有内容和顺序。
 
-mod data;
+pub(super) mod data;
 mod layout;
-mod view;
+pub(super) mod view;
 #[cfg(test)]
 mod view_tests;
 
