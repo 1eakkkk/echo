@@ -1,0 +1,111 @@
+// 屏幕使用页「时长拼图」：squarified treemap 的绘制。
+// 每块的位置和大小由 Rust 侧按拼图区域的实际尺寸算好（见 src/pages/screen/treemap.rs），
+// 这里只负责画色块、文字、悬停提示和点击。
+
+import { Theme } from "../theme.slint";
+import { Label } from "basics.slint";
+
+/// 拼图里的一块。`x` / `y` / `width` / `height` 是相对拼图区域左上角的像素位置。
+export struct ScreenTreemapBlock {
+    app-id: int,
+    name: string,
+    duration: string,
+    percent: string,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    other: bool,
+    has-icon: bool,
+    icon: image,
+}
+
+/// 拼图区域：铺满父元素给定的宽高，尺寸变化时回调 `resized` 让 Rust 重新排版。
+export component ScreenTreemapCanvas {
+    in property <[ScreenTreemapBlock]> blocks;
+    in property <float> grow: 1;
+    callback open(app-id: int);
+    callback resized(width: length, height: length);
+
+    function report-size() {
+        if (self.width > 0px && self.height > 0px) {
+            root.resized(self.width, self.height);
+        }
+    }
+    init => { root.report-size(); }
+    changed width => { root.report-size(); }
+    changed height => { root.report-size(); }
+
+    for b[i] in root.blocks: cell := Rectangle {
+        x: b.x;
+        y: b.y;
+        width: b.width;
+        height: b.height;
+        visible: b.width > 0px && b.height > 0px;
+        // 入场：按占比从大到小依次淡入
+        opacity: max(0, min(1, root.grow * 1.5 - i / max(1, root.blocks.length) * 0.5));
+
+        // 块太小就只留色块，不画文字；更大的块在文字下方放应用图标
+        property <bool> show-name: self.width >= 72px && self.height >= 44px;
+        property <bool> show-meta: self.width >= 104px && self.height >= 64px;
+        property <bool> show-app-icon: b.has-icon && !b.other
+            && self.width >= 72px && self.height >= 96px;
+
+        accessible-role: button;
+        accessible-label: b.name + "，" + b.duration + "，" + b.percent;
+        accessible-action-default => {
+            if (!b.other) { root.open(b.app-id); }
+        }
+
+        ta := TouchArea {
+            mouse-cursor: b.other ? default : pointer;
+            clicked => {
+                if (!b.other) { root.open(b.app-id); }
+            }
+        }
+
+        Rectangle {
+            border-radius: cell.show-name ? Theme.radius-md : Theme.radius-sm;
+            background: b.other ? Theme.data-other
+                : ta.has-hover ? Theme.data-color-hover(b.app-id)
+                : Theme.data-color(b.app-id);
+            animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+
+            if cell.show-name: VerticalLayout {
+                x: 10px;
+                y: 8px;
+                width: max(0px, b.width - 20px);
+                spacing: 0;
+                alignment: start;
+
+                Label {
+                    text: b.name;
+                    style: Theme.body-strong;
+                    color: b.other ? Theme.text : Theme.on-data;
+                    horizontal-alignment: left;
+                    vertical-stretch: 0;
+                    overflow: elide;
+                }
+                if cell.show-meta: Label {
+                    text: b.duration + " · " + b.percent;
+                    style: Theme.caption;
+                    color: b.other ? Theme.text-2 : Theme.on-data;
+                    horizontal-alignment: left;
+                    vertical-stretch: 0;
+                    overflow: elide;
+                }
+            }
+
+            // 应用图标放在色块左下方（文字下面），直接用应用原始图标（库里的图标就是 32px，按原尺寸画最清晰）
+            if cell.show-app-icon: Image {
+                x: 10px;
+                y: 52px;
+                width: 32px;
+                height: 32px;
+                source: b.icon;
+                image-fit: contain;
+                accessible-role: none;
+            }
+        }
+    }
+}

@@ -42,6 +42,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     let data = ui.global::<SettingsData>();
     data.set_version(env!("CARGO_PKG_VERSION").into());
     load_from_config(ui, ctx);
+    refresh_excluded_paths(ui, ctx);
     refresh_autostart(ui);
     crate::update::page::setup(ui, ctx);
 
@@ -64,7 +65,10 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         let Some(ui) = weak.upgrade() else { return };
         match section {
             0 => super::achievement::festival::refresh(&ui, &c),
-            1 => refresh_listed(&ui, &c),
+            1 => {
+                refresh_listed(&ui, &c);
+                refresh_excluded_paths(&ui, &c);
+            }
             2 => refresh_status(&ui, &c, &state),
             4 if ui.global::<DeveloperData>().get_enabled() => {
                 ui.global::<DeveloperData>().invoke_refresh()
@@ -275,6 +279,51 @@ fn setup_record(ui: &AppWindow, ctx: &Rc<AppCtx>) {
                 .retain(|e| !e.trim().eq_ignore_ascii_case(exe.trim()));
         });
     });
+
+    // 排除路径：选择文件夹加入列表，列表里的每一项都能单独移除
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    data.on_add_excluded_path(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let picked = choose(crate::window::hwnd(), Pick::Folder);
+        let dir = match picked {
+            Ok(Some(dir)) => dir,
+            Ok(None) => return,
+            Err(e) => {
+                echo_core::log_error!("选择要排除的文件夹失败：{e}");
+                return;
+            }
+        };
+        let path = dir.to_string_lossy().into_owned();
+        let path = path.trim().trim_end_matches(['\\', '/']).to_string();
+        // 盘符根目录（`C:`）补回分隔符，免得显示成 `C:`
+        let path = if path.ends_with(':') {
+            format!("{path}\\")
+        } else {
+            path
+        };
+        if path.is_empty() {
+            return;
+        }
+        if c.config()
+            .record
+            .excluded_paths
+            .iter()
+            .any(|p| same_path(p, &path))
+        {
+            return;
+        }
+        save_record(&ui, &c, |r| r.excluded_paths.push(path));
+        refresh_excluded_paths(&ui, &c);
+    });
+
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    data.on_remove_excluded_path(move |path| {
+        let Some(ui) = weak.upgrade() else { return };
+        save_record(&ui, &c, |r| {
+            r.excluded_paths.retain(|p| !same_path(p, path.as_str()));
+        });
+        refresh_excluded_paths(&ui, &c);
+    });
 }
 
 fn save_record(ui: &AppWindow, ctx: &AppCtx, edit: impl FnOnce(&mut echo_core::config::Record)) {
@@ -366,6 +415,30 @@ fn refresh_listed(ui: &AppWindow, ctx: &AppCtx) {
         .collect();
     ui.global::<SettingsData>()
         .set_listed(ModelRc::new(VecModel::from(items)));
+}
+
+/// 两个文件夹路径是否指向同一个位置（大小写、正反斜杠、末尾分隔符不敏感）。
+fn same_path(a: &str, b: &str) -> bool {
+    let norm = |s: &str| {
+        s.trim()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    norm(a) == norm(b)
+}
+
+/// 把配置里的排除路径推给设置页。
+fn refresh_excluded_paths(ui: &AppWindow, ctx: &AppCtx) {
+    let items: Vec<slint::SharedString> = ctx
+        .config()
+        .record
+        .excluded_paths
+        .iter()
+        .map(|p| p.as_str().into())
+        .collect();
+    ui.global::<SettingsData>()
+        .set_excluded_paths(ModelRc::new(VecModel::from(items)));
 }
 
 /// 用读写连接让 `app.excluded` 与配置一致。数据库还不存在时什么也不做（不能替 daemon 建库）。
@@ -875,6 +948,13 @@ mod tests {
         let result = guarded::<()>(|| panic!("synthetic error"));
         assert!(result.is_err());
         assert_eq!(guarded(|| Ok(42)), Ok(42));
+    }
+
+    #[test]
+    fn folder_paths_compare_case_and_separator_insensitively() {
+        assert!(same_path(r"D:\Games", "d:/games/"));
+        assert!(same_path(r"D:\Games\\", r"d:\games"));
+        assert!(!same_path(r"D:\Games", r"D:\Games2"));
     }
 
     #[test]

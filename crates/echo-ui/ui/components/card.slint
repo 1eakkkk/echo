@@ -18,6 +18,8 @@ import { Button, ButtonKind } from "button.slint";
 /// ```
 export component Card inherits Rectangle {
     in property <string> title;
+    /// 个别标题想换字体时指定（空串 = 跟随界面字体）
+    in property <string> title-family;
     in property <bool> compact;
     /// 无框分区（Notion 式）：没有底色、描边和左右内边距，只保留标题行和内容
     in property <bool> flat;
@@ -48,6 +50,7 @@ export component Card inherits Rectangle {
             Label {
                 text: root.title;
                 style: Theme.heading;
+                font-family: root.title-family == "" ? Theme.font-family : root.title-family;
                 horizontal-stretch: 1;
                 overflow: elide;
             }

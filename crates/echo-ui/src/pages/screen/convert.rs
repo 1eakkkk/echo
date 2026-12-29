@@ -1,13 +1,17 @@
 //! 纯数据（[`view`] / [`detail`] / [`charts`]）→ Slint 结构体。只在界面线程用。
 
+use std::collections::HashMap;
+
+use echo_core::model::AppId;
 use slint::{Image, ModelRc, SharedString, VecModel};
 
 use super::charts::{Bar, HeatCell, LegendItem, SimpleBar, Tick};
 use super::detail::DetailView;
+use super::treemap::{Rect, TreemapBlock};
 use super::view::{self, ScreenView};
 use crate::{
     ScreenAppRow, ScreenBar, ScreenBarSeg, ScreenData, ScreenDetail, ScreenHeatCell,
-    ScreenLegendItem, ScreenSimpleBar, ScreenStat, ScreenTick,
+    ScreenLegendItem, ScreenSimpleBar, ScreenStat, ScreenTick, ScreenTreemapBlock,
 };
 
 fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
@@ -118,6 +122,36 @@ fn legend(v: &[LegendItem]) -> ModelRc<ScreenLegendItem> {
     )
 }
 
+/// 拼图块 + 已算好的像素位置。区域尺寸还没回报（没有位置）时每块先给 0 大小，
+/// 让界面先建出拼图区域并回报实际宽高。
+pub fn treemap(
+    blocks: &[TreemapBlock],
+    rects: &[Rect],
+    icons: &HashMap<AppId, Image>,
+) -> Vec<ScreenTreemapBlock> {
+    blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let r = rects.get(i).copied().unwrap_or_default();
+            let icon = b.app_id.and_then(|app_id| icons.get(&app_id)).cloned();
+            ScreenTreemapBlock {
+                app_id: b.app_id.map(id).unwrap_or(0),
+                name: b.name.as_str().into(),
+                duration: b.duration.as_str().into(),
+                percent: b.percent.as_str().into(),
+                x: r.x,
+                y: r.y,
+                width: r.w,
+                height: r.h,
+                other: b.other,
+                has_icon: icon.is_some(),
+                icon: icon.unwrap_or_default(),
+            }
+        })
+        .collect()
+}
+
 fn stat(s: &view::Stat) -> ScreenStat {
     ScreenStat {
         label: s.label.as_str().into(),
@@ -158,6 +192,9 @@ pub fn apply_view(d: &ScreenData, v: &ScreenView, old: &ScreenView) {
     }
     if v.legend != old.legend {
         d.set_legend(legend(&v.legend));
+    }
+    if v.treemap_quip != old.treemap_quip {
+        d.set_treemap_quip(v.treemap_quip.as_str().into());
     }
 }
 

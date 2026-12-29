@@ -113,7 +113,10 @@ impl Daemon {
     fn set_app_path(&mut self, path: &str, now: i64) -> bool {
         let name = file_name(path);
         // 锁屏界面不算使用某个应用
-        if self.config.record.is_excluded(name) || name.eq_ignore_ascii_case("LockApp.exe") {
+        if self.config.record.is_excluded(name)
+            || self.config.record.is_excluded_path(path)
+            || name.eq_ignore_ascii_case("LockApp.exe")
+        {
             self.rec.set_foreground(None, now);
             return false;
         }
@@ -243,6 +246,7 @@ impl Daemon {
             }
         };
         let filter_changed = !self.config.record.same_app_filter(&next.record);
+        let paths_changed = self.config.record.excluded_paths != next.record.excluded_paths;
         if self.config.record.shortcuts != next.record.shortcuts {
             self.rec.set_shortcuts(&next.record.shortcuts);
         }
@@ -255,8 +259,12 @@ impl Daemon {
         }
         if filter_changed {
             self.sync_app_filter();
-            self.apps
-                .retain(|path, _| !self.config.record.is_excluded(file_name(path)));
+        }
+        if filter_changed || paths_changed {
+            self.apps.retain(|path, _| {
+                let rec = &self.config.record;
+                !rec.is_excluded(file_name(path)) && !rec.is_excluded_path(path)
+            });
             self.rec.set_foreground(None, now_unix());
             self.input.reset();
         }

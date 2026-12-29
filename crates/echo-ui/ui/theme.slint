@@ -153,6 +153,14 @@ export global Theme {
         data[mod(mod(app-id, 8) + 8, 8)]
     }
 
+    /// 数据色块悬停时略微提亮，让可点击的块有反馈。
+    public pure function data-color-hover(app-id: int) -> color {
+        data-color(app-id).brighter(0.12)
+    }
+
+    /// 数据色块上的文字：8 个数据色都是中间调，统一用深墨，浅色和深色模式下都清晰。
+    out property <color> on-data: #1F1D1B;
+
     /// 热力图 5 档（0 = 无数据，4 = 最多），从 surface-2 渐变到 accent。
     public pure function heat-color(level: int) -> color {
         level <= 0 ? surface-2 : level >= 4 ? accent : accent.mix(surface-2, 0.25 * level)

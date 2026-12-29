@@ -10,6 +10,7 @@ mod data;
 mod detail;
 mod display;
 pub(super) mod period;
+mod treemap;
 mod view;
 
 /// 应用图标 PNG 解码器与主页共用同一份实现。
@@ -55,6 +56,8 @@ struct ScreenState {
     view: RefCell<view::ScreenView>,
     apps: Rc<VecModel<ScreenAppRow>>,
     icons: RefCell<HashMap<AppId, Image>>,
+    /// 时长拼图区域的像素大小（由界面布局回报）
+    treemap_size: Cell<(f32, f32)>,
 }
 
 thread_local! {
@@ -78,6 +81,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         view: RefCell::default(),
         apps: Rc::default(),
         icons: RefCell::new(HashMap::new()),
+        treemap_size: Cell::new((0.0, 0.0)),
     });
     STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
     state.sync_header();
@@ -119,6 +123,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         }
     });
     on!(on_open_app, |s, id| s.open_app(AppId::from(id)));
+    on!(on_treemap_resized, |s, w, h| s.resize_treemap(w, h));
     on!(on_edit_display, |s| s.edit_display());
     on!(on_cancel_display, |s| s.cancel_display());
     on!(on_save_display, |s| s.save_display());
@@ -304,6 +309,25 @@ impl ScreenState {
         d.set_show_all(self.show_all.get());
     }
 
+    /// 拼图区域尺寸变了：按新大小重新给每块排版。
+    fn resize_treemap(&self, w: f32, h: f32) {
+        let old = self.treemap_size.replace((w, h));
+        if old != (w, h) {
+            self.sync_treemap();
+        }
+    }
+
+    fn sync_treemap(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let view = self.view.borrow();
+        let (w, h) = self.treemap_size.get();
+        let rects = treemap::layout(&view.treemap, w, h);
+        let icons = self.icons.borrow();
+        let blocks = convert::treemap(&view.treemap, &rects, &icons);
+        ui.global::<ScreenData>()
+            .set_treemap(ModelRc::new(VecModel::from(blocks)));
+    }
+
     fn apply(&self, out: data::Output) {
         {
             let mut icons = self.icons.borrow_mut();
@@ -328,6 +352,7 @@ impl ScreenState {
         }
         convert::apply_view(&d, &out.view, &self.view.borrow());
         self.view.replace(out.view);
+        self.sync_treemap();
         self.sync_rows();
         if let Some(det) = &out.detail
             && self.detail.get() == Some(det.app_id)

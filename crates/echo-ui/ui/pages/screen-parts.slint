@@ -7,6 +7,7 @@ import {
 } from "../components.slint";
 import { ScreenDayChart, ScreenStackedBars, ScreenLegend } from "../components/screen-charts.slint";
 import { ScreenHeatCalendar, ScreenAppTableRow, ScreenTableCols } from "../components/screen-calendar.slint";
+import { ScreenTreemapCanvas } from "../components/screen-treemap.slint";
 import { ScreenData, ScreenStat } from "screen-data.slint";
 
 /// 头部右侧：「回到今天」+ 日期导航 + 日 / 周 / 月。
@@ -160,6 +161,33 @@ export component ScreenMainChart inherits Card {
     }
     if ScreenData.mode != 2 && ScreenData.legend.length > 0: ScreenLegend {
         items: ScreenData.legend;
+    }
+}
+
+/// 时长拼图：每个应用一块矩形，面积随时长占比变化，颜色与下方应用列表一致。
+/// 点一块进入该应用的详情（「其他」不可点）；悬停显示名称、时长、占比。
+export component ScreenTreemapCard inherits Card {
+    in property <float> grow: 1;
+
+    title: "时长拼图";
+    title-family: "DengXian";
+    spacing: Theme.space-12;
+
+    ScreenTreemapCanvas {
+        // 比原来加高 25%，给下方文案留出空间
+        height: Layout.compact ? 270px : 340px;
+        blocks: ScreenData.treemap;
+        grow: root.grow;
+        open(app-id) => { ScreenData.open-app(app-id); }
+        resized(width, height) => { ScreenData.treemap-resized(width, height); }
+    }
+    if ScreenData.treemap-quip != "": Label {
+        text: ScreenData.treemap-quip;
+        style: Theme.body;
+        color: Theme.text-2;
+        horizontal-alignment: left;
+        wrap: word-wrap;
+        vertical-stretch: 0;
     }
 }
 

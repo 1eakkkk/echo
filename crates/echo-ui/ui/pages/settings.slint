@@ -46,6 +46,10 @@ export global SettingsData {
     in property <[ListedApp]> listed;
     callback add-listed(exe: string);
     callback remove-listed(exe: string);
+    /// 排除的文件夹：其中的程序及其子目录都不统计
+    in property <[string]> excluded-paths;
+    callback add-excluded-path();
+    callback remove-excluded-path(path: string);
 
     // ---- 隐私与数据
     in property <bool> daemon-running;
@@ -332,6 +336,42 @@ export component SettingsPage {
                                         kind: ButtonKind.text;
                                         text: "移除";
                                         clicked => { SettingsData.remove-listed(app.exe); }
+                                    }
+                                }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "排除路径";
+                            description: SettingsData.excluded-paths.length == 0
+                                ? "选择文件夹后，其中的程序及其子目录都不统计使用时间和输入"
+                                : "已排除 " + SettingsData.excluded-paths.length + " 个文件夹，其中的程序不统计使用时间和输入";
+                            Button {
+                                text: "选择文件夹";
+                                icon: Icons.plus;
+                                clicked => { SettingsData.add-excluded-path(); }
+                            }
+                        }
+                        if SettingsData.excluded-paths.length > 0: VerticalLayout {
+                            padding-bottom: Theme.space-4;
+                            for folder in SettingsData.excluded-paths: Rectangle {
+                                height: 40px;
+                                border-radius: Theme.radius-sm;
+                                background: path-ta.has-hover ? Theme.surface-2 : Theme.transparent;
+                                path-ta := TouchArea { }
+                                HorizontalLayout {
+                                    padding-left: Theme.space-12;
+                                    spacing: Theme.space-12;
+                                    cross-axis-alignment: center;
+                                    Label {
+                                        horizontal-stretch: 1;
+                                        overflow: elide;
+                                        text: folder;
+                                    }
+                                    Button {
+                                        kind: ButtonKind.text;
+                                        text: "移除";
+                                        clicked => { SettingsData.remove-excluded-path(folder); }
                                     }
                                 }
                             }
