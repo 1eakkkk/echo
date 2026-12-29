@@ -119,6 +119,8 @@ impl Daemon {
             || name.eq_ignore_ascii_case("LockApp.exe")
         {
             self.rec.set_foreground(None, now);
+            // 排除期间按住的键和未满一格的滚轮余量不带去下一个应用
+            self.input.reset();
             return false;
         }
         let key = path.to_lowercase();
@@ -240,7 +242,7 @@ impl Daemon {
 
     /// 界面保存配置后是先写文件再排队发 `ReloadConfig`；如果前台切换的消息先被处理，
     /// 就按旧配置漏记了刚被排除/允许的应用。前台事件进来时先比对文件时间戳，变了就立刻重读。
-    fn sync_config_if_changed(&mut self) {
+    pub(crate) fn sync_config_if_changed(&mut self) {
         let stamp = config_stamp(&self.config_path);
         if stamp.is_some() && stamp != self.config_stamp {
             self.reload_config();
@@ -248,7 +250,7 @@ impl Daemon {
     }
 
     pub fn reload_config(&mut self) {
-        self.config_stamp = config_stamp(&self.config_path);
+        let stamp = config_stamp(&self.config_path);
         let next = match Config::load(&self.config_path) {
             Ok(cfg) => cfg,
             Err(e) => {
@@ -256,6 +258,8 @@ impl Daemon {
                 return;
             }
         };
+        // 只有成功读到配置才更新戳记；读取失败时保留旧戳记，下次前台/计时器事件还会再试
+        self.config_stamp = stamp;
         let filter_changed = !self.config.record.same_app_filter(&next.record);
         let paths_changed = self.config.record.excluded_paths != next.record.excluded_paths;
         if self.config.record.shortcuts != next.record.shortcuts {

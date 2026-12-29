@@ -3,7 +3,7 @@
 // 这里只负责画色块、文字、悬停提示和点击。
 
 import { Theme } from "../theme.slint";
-import { Label } from "basics.slint";
+import { Label, FocusRing, KeyboardFocus } from "basics.slint";
 
 /// 拼图里的一块。`x` / `y` / `width` / `height` 是相对拼图区域左上角的像素位置。
 export struct ScreenTreemapBlock {
@@ -108,6 +108,18 @@ export component ScreenTreemapCanvas inherits Rectangle {
                 image-fit: contain;
                 accessible-role: none;
             }
+        }
+
+        // 键盘可达：「其他」不可点击，不进入 Tab 顺序；其余色块可用 Tab 聚焦、空格/回车打开
+        focus := KeyboardFocus {
+            enabled: !b.other;
+            activated => {
+                if (!b.other) { root.open(b.app-id); }
+            }
+        }
+        FocusRing {
+            show: focus.show-ring;
+            radius: cell.show-name ? Theme.radius-md : Theme.radius-sm;
         }
     }
 }

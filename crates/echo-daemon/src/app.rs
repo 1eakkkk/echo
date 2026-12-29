@@ -358,6 +358,8 @@ impl Daemon {
         if self.maintenance.is_some() && !self.finish_maintenance() {
             return;
         }
+        // 界面刚保存的配置如果还没等到 ReloadConfig，先在这里生效，避免按旧规则再记一个周期
+        self.sync_config_if_changed();
         if self.paused_until.is_some_and(|u| now >= u) {
             self.resume(now);
         }
