@@ -21,7 +21,9 @@ export struct ScreenTreemapBlock {
 }
 
 /// 拼图区域：铺满父元素给定的宽高，尺寸变化时回调 `resized` 让 Rust 重新排版。
-export component ScreenTreemapCanvas {
+/// 必须显式继承 Rectangle 并铺满父元素：没有根元素的组件在 Slint 里是 0×0 的隐式根，
+/// 宽度永远为 0，`report-size` 就不会回报可用区域，拼图块也就排不出来。
+export component ScreenTreemapCanvas inherits Rectangle {
     in property <[ScreenTreemapBlock]> blocks;
     in property <float> grow: 1;
     callback open(app-id: int);

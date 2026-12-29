@@ -1,7 +1,8 @@
 //! daemon 的全部状态，以及启动、定时 tick、落盘、托盘刷新。事件处理见 `events.rs`。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use echo_core::config::Config;
 use echo_core::daytime;
@@ -33,6 +34,13 @@ use crate::tz::Win32Tz;
 use crate::win::now_unix;
 use crate::{appinfo, idle, input};
 
+/// 配置文件的修改时间与大小；文件还不存在或读不到元数据时为 `None`。
+pub(crate) fn config_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok().map(|time| (time, meta.len())))
+}
+
 pub const TIMER_TICK: usize = 1;
 pub const TIMER_UWP: usize = 2;
 const TICK_MS: u32 = 5_000;
@@ -53,6 +61,8 @@ pub struct Daemon {
     pub db: Db,
     pub config: Config,
     pub config_path: PathBuf,
+    /// 上次读取配置文件时它的修改时间和大小；用来发现界面刚保存但 ReloadConfig 还没处理的新配置
+    pub(crate) config_stamp: Option<(SystemTime, u64)>,
     pub tz: daytime::ConfiguredTz<Win32Tz>,
     pub rec: Recorder,
     pub input: InputTracker,
@@ -85,6 +95,7 @@ impl Daemon {
         let now = now_unix();
         let mut rec = Recorder::new(config.day_start());
         rec.set_shortcuts(&config.record.shortcuts);
+        let config_stamp = config_stamp(&config_path);
         Daemon {
             hwnd,
             own_pid: std::process::id(),
@@ -96,6 +107,7 @@ impl Daemon {
             },
             config,
             config_path,
+            config_stamp,
             input: InputTracker::default(),
             apps: HashMap::new(),
             tray: Tray::new(hwnd),

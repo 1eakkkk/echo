@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PBT_APMSUSPEND, PostQuitMessage, SetTimer, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
-use crate::app::{Daemon, META_PAUSE, TIMER_UWP};
+use crate::app::{Daemon, META_PAUSE, TIMER_UWP, config_stamp};
 use crate::appinfo::{self, file_name};
 use crate::foreground::{self, Target};
 use crate::tray::{self, MenuModel, format_duration};
@@ -57,6 +57,7 @@ impl Daemon {
     }
 
     pub fn on_foreground(&mut self, hwnd: HWND) {
+        self.sync_config_if_changed();
         self.media_source = None;
         if !self.rec.is_recording() {
             self.stop_uwp_retry();
@@ -237,7 +238,17 @@ impl Daemon {
         }
     }
 
+    /// 界面保存配置后是先写文件再排队发 `ReloadConfig`；如果前台切换的消息先被处理，
+    /// 就按旧配置漏记了刚被排除/允许的应用。前台事件进来时先比对文件时间戳，变了就立刻重读。
+    fn sync_config_if_changed(&mut self) {
+        let stamp = config_stamp(&self.config_path);
+        if stamp.is_some() && stamp != self.config_stamp {
+            self.reload_config();
+        }
+    }
+
     pub fn reload_config(&mut self) {
+        self.config_stamp = config_stamp(&self.config_path);
         let next = match Config::load(&self.config_path) {
             Ok(cfg) => cfg,
             Err(e) => {
@@ -260,17 +271,32 @@ impl Daemon {
         if filter_changed {
             self.sync_app_filter();
         }
+        let mut keep_foreground = false;
         if filter_changed || paths_changed {
             self.apps.retain(|path, _| {
                 let rec = &self.config.record;
                 !rec.is_excluded(file_name(path)) && !rec.is_excluded_path(path)
             });
-            self.rec.set_foreground(None, now_unix());
-            self.input.reset();
+            // 只有当前前台应用也被新规则排除时才清掉前台与输入状态；
+            // 改的是无关文件夹时保留正在计时的那段，免得被拆成两段、中间还漏记。
+            let fg_excluded = self
+                .rec
+                .current_app()
+                .is_some_and(|fg| self.apps.values().all(|&id| id != fg));
+            if fg_excluded {
+                self.rec.set_foreground(None, now_unix());
+                self.input.reset();
+            } else {
+                keep_foreground = self.rec.current_app().is_some();
+            }
         }
         self.rec.set_day_start(self.config.day_start());
         self.scheduler.on_config(&self.config);
-        self.sync_foreground();
+        // 前台应用还在计时就保持原区间，不必也不能重新解析（会在秒边界上切段）；
+        // 其它情况（没在前台 / 被新规则排除 / 当前没有应用）照旧重新解析一次。
+        if !keep_foreground {
+            self.sync_foreground();
+        }
         self.refresh_tray(now_unix());
         echo_core::log_info!("已重新读取配置");
     }
@@ -529,6 +555,35 @@ mod tests {
                 .focus_secs_in(echo_core::model::TimeRange::new(0, 40)),
             20
         );
+    }
+
+    #[test]
+    fn reload_keeps_foreground_when_unrelated_folder_is_excluded() {
+        let dir = std::env::temp_dir().join(format!("echo-reload-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let cfg = Config::default();
+        cfg.save(&path).unwrap();
+        let mut d = Daemon::new(
+            std::ptr::null_mut(),
+            echo_core::Db::open_in_memory().unwrap(),
+            cfg,
+            path.clone(),
+        );
+        d.apps.insert(r"c:\work.exe".into(), 1);
+        d.apps.insert(r"d:\games\game.exe".into(), 2);
+        d.rec.set_foreground(Some(1), 100);
+
+        let mut next = d.config.clone();
+        next.record.excluded_paths = vec![r"D:\Games".into()];
+        next.save(&path).unwrap();
+        d.reload_config();
+
+        // 排除别的文件夹不应该打断当前应用正在计时的那段
+        assert_eq!(d.rec.current_app(), Some(1));
+        assert!(d.apps.contains_key(r"c:\work.exe"));
+        assert!(!d.apps.contains_key(r"d:\games\game.exe"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
