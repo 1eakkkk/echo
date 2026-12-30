@@ -507,9 +507,17 @@ mod tests {
                 assert!(area(&rects[i]) > area(&rects[j]));
             }
         }
-        let ratio = area(&rects[0]) / area(&rects[1]);
-        let expected = 5000.0 / 3000.0;
-        assert!((ratio - expected).abs() < 0.1 * expected, "ratio={ratio}");
+        // 所有两两组合的面积比都应接近时长比（3px 间隙对小块的占比影响稍大，给 12% 容差）
+        for i in 0..rects.len() {
+            for j in (i + 1)..rects.len() {
+                let ratio = area(&rects[i]) / area(&rects[j]);
+                let expected = b[i].secs as f32 / b[j].secs as f32;
+                assert!(
+                    (ratio - expected).abs() <= 0.12 * expected,
+                    "块 {i}/{j} 面积比 {ratio:.3} 偏离时长比 {expected:.3} 过多"
+                );
+            }
+        }
     }
 
     #[test]
@@ -526,6 +534,10 @@ mod tests {
             assert_eq!(rects.len(), b.len());
             for (i, r) in rects.iter().enumerate() {
                 assert!(r.x >= -0.01 && r.y >= -0.01);
+                assert!(
+                    r.w > 0.0 && r.h > 0.0,
+                    "w={w} h={h} 第 {i} 块尺寸为零：{r:?}"
+                );
                 assert!(r.x + r.w <= w + 0.01, "w={w} h={h} 越界");
                 assert!(r.y + r.h <= h + 0.01, "w={w} h={h} 越界");
                 for (j, other) in rects.iter().enumerate().skip(i + 1) {
@@ -646,8 +658,11 @@ mod tests {
         let mut other = block("其他", 10);
         other.other = true;
         other.app_id = None;
+        let alone = quip(std::slice::from_ref(&b), 11, Mode::Day);
         let q = quip(&[b, other], 11, Mode::Day);
         assert!(q.contains("「微信」"), "{q}");
+        // 有没有「其他」块，文案必须完全一样（文案只取第一块的名称与时长分档）
+        assert_eq!(q, alone, "加上「其他」块不应改变文案");
     }
 
     #[test]

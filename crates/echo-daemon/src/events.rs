@@ -583,7 +583,21 @@ mod tests {
         next.save(&path).unwrap();
         d.reload_config();
 
-        // 排除别的文件夹不应该打断当前应用正在计时的那段
+        // 排除别的文件夹不应该打断当前应用正在计时的那段：
+        // 重载后仍然只有一段从 100 开始、还没结束的前台区间
+        let live = d.rec.live_delta(120);
+        assert_eq!(
+            live.focus.len(),
+            1,
+            "重载后不应切出新的区间：{:?}",
+            live.focus
+        );
+        let span = &live.focus[0];
+        assert_eq!(
+            (span.app_id, span.start_ts, span.end_ts),
+            (1, 100, 120),
+            "重载不应打断正在计时的区间"
+        );
         assert_eq!(d.rec.current_app(), Some(1));
         assert!(d.apps.contains_key(r"c:\work.exe"));
         assert!(!d.apps.contains_key(r"d:\games\game.exe"));
