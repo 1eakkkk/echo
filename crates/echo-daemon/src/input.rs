@@ -7,6 +7,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
 };
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows_sys::Win32::UI::Input::{
@@ -19,6 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::counts::Button;
+use crate::keyhook::LlKeyEvent;
 use crate::keys::{self, KeyState};
 use crate::recorder::Recorder;
 
@@ -28,6 +30,8 @@ const RI_MOUSE_MIDDLE_DOWN: u16 = 0x0010;
 /// 单次事件里光标跳得比这还远，认为是程序瞬移光标，不计距离
 const MAX_JUMP_PX: f64 = 1500.0;
 const MM_PER_INCH: f64 = 25.4;
+/// Raw Input 与低级键盘钩子配对去重的时间窗口（毫秒）。
+const KEY_DEDUP_WINDOW_MS: u64 = 150;
 
 pub fn register(hwnd: HWND) -> bool {
     let dev = |usage| RAWINPUTDEVICE {
@@ -46,11 +50,110 @@ pub fn register(hwnd: HWND) -> bool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeySource {
+    Raw,
+    LowLevel,
+}
+
 #[derive(Default)]
-pub struct InputTracker {
+struct KeyStream {
     keys: KeyState,
     /// 被排除应用里按住的修饰键不参与后续应用的快捷键匹配。
     excluded_modifiers: KeyState,
+}
+
+impl KeyStream {
+    fn on_event(&mut self, vk: u8, is_up: bool, recording_app: bool) -> Option<u8> {
+        if is_up {
+            self.keys.release(vk);
+            self.excluded_modifiers.release(vk);
+            return None;
+        }
+        if !self.keys.press(vk) {
+            return None; // 长按重复
+        }
+        let mods = if keys::is_modifier(vk) {
+            if !recording_app {
+                self.excluded_modifiers.press(vk);
+            }
+            0
+        } else if self.excluded_modifiers.any_down() {
+            0
+        } else {
+            self.keys.modifiers()
+        };
+        Some(mods)
+    }
+
+    fn clear(&mut self) {
+        self.keys.clear();
+        self.excluded_modifiers.clear();
+    }
+
+    fn reconcile(&mut self) {
+        if !self.keys.any_down() {
+            return;
+        }
+        for vk in 1..=254u8 {
+            if self.keys.is_down(vk) && unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 == 0
+            {
+                self.keys.release(vk);
+                self.excluded_modifiers.release(vk);
+            }
+        }
+    }
+}
+
+/// Raw Input 与 `WH_KEYBOARD_LL` 双路按键配对消元：
+/// 同一物理按键同时到达两路时只计一次；被全局热键拦截、只到达钩子的一路照常计入。
+struct KeyDedup {
+    raw_unmatched: [(u8, u64); 256],
+    ll_unmatched: [(u8, u64); 256],
+}
+
+impl Default for KeyDedup {
+    fn default() -> Self {
+        KeyDedup {
+            raw_unmatched: [(0, 0); 256],
+            ll_unmatched: [(0, 0); 256],
+        }
+    }
+}
+
+impl KeyDedup {
+    fn should_record(&mut self, source: KeySource, vk: u8, now_ms: u64) -> bool {
+        let idx = usize::from(vk);
+        let (mine, other) = match source {
+            KeySource::Raw => (&mut self.raw_unmatched[idx], &mut self.ll_unmatched[idx]),
+            KeySource::LowLevel => (&mut self.ll_unmatched[idx], &mut self.raw_unmatched[idx]),
+        };
+        if other.0 > 0 {
+            if now_ms.saturating_sub(other.1) <= KEY_DEDUP_WINDOW_MS {
+                other.0 -= 1;
+                return false;
+            }
+            other.0 = 0;
+        }
+        if mine.0 > 0 && now_ms.saturating_sub(mine.1) > KEY_DEDUP_WINDOW_MS {
+            mine.0 = 0;
+        }
+        mine.0 = mine.0.saturating_add(1);
+        mine.1 = now_ms;
+        true
+    }
+
+    fn clear(&mut self) {
+        self.raw_unmatched = [(0, 0); 256];
+        self.ll_unmatched = [(0, 0); 256];
+    }
+}
+
+#[derive(Default)]
+pub struct InputTracker {
+    raw_keys: KeyStream,
+    ll_keys: KeyStream,
+    dedup: KeyDedup,
     wheel_acc: i32,
     last_pt: Option<POINT>,
     monitor: Option<(RECT, f64)>,
@@ -84,35 +187,75 @@ impl InputTracker {
         }
         rec.note_input(now, idle_secs);
         match raw.header.dwType {
-            RIM_TYPEKEYBOARD => self.on_key(unsafe { raw.data.keyboard }, rec, now, tz),
+            RIM_TYPEKEYBOARD => {
+                let tick = unsafe { GetTickCount64() };
+                self.on_key_at(unsafe { raw.data.keyboard }, rec, now, tick, tz);
+            }
             RIM_TYPEMOUSE => self.on_mouse(unsafe { raw.data.mouse }, rec, now),
             _ => {}
         }
     }
 
-    fn on_key(&mut self, kb: RAWKEYBOARD, rec: &mut Recorder, now: i64, tz: &dyn TimeZone) {
+    /// 来自 `WH_KEYBOARD_LL` 的异步按键通知（补抓被 `RegisterHotKey` 占用的全局热键）。
+    pub fn on_ll_key(
+        &mut self,
+        ev: LlKeyEvent,
+        rec: &mut Recorder,
+        tz: &dyn TimeZone,
+        idle_secs: i64,
+    ) {
+        let now = crate::win::now_unix();
+        if !rec.is_recording() {
+            return;
+        }
+        rec.note_input(now, idle_secs);
+        let tick = unsafe { GetTickCount64() };
+        self.on_ll_key_at(ev, rec, now, tick, tz);
+    }
+
+    fn on_ll_key_at(
+        &mut self,
+        ev: LlKeyEvent,
+        rec: &mut Recorder,
+        now: i64,
+        tick_ms: u64,
+        tz: &dyn TimeZone,
+    ) {
+        let Some(vk) = keys::normalize_vk(ev.vkey, ev.scan, ev.ri_flags) else {
+            return;
+        };
+        let Some(mods) = self
+            .ll_keys
+            .on_event(vk, ev.is_up, rec.current_app().is_some())
+        else {
+            return;
+        };
+        if self.dedup.should_record(KeySource::LowLevel, vk, tick_ms) {
+            rec.add_key(vk, mods, now, tz);
+        }
+    }
+
+    fn on_key_at(
+        &mut self,
+        kb: RAWKEYBOARD,
+        rec: &mut Recorder,
+        now: i64,
+        tick_ms: u64,
+        tz: &dyn TimeZone,
+    ) {
         let Some(vk) = keys::normalize_vk(kb.VKey, kb.MakeCode, kb.Flags) else {
             return;
         };
-        if kb.Flags as u32 & RI_KEY_BREAK != 0 {
-            self.keys.release(vk);
-            self.excluded_modifiers.release(vk);
+        let is_up = kb.Flags as u32 & RI_KEY_BREAK != 0;
+        let Some(mods) = self
+            .raw_keys
+            .on_event(vk, is_up, rec.current_app().is_some())
+        else {
             return;
-        }
-        if !self.keys.press(vk) {
-            return; // 长按重复
-        }
-        let mods = if keys::is_modifier(vk) {
-            if rec.current_app().is_none() {
-                self.excluded_modifiers.press(vk);
-            }
-            0
-        } else if self.excluded_modifiers.any_down() {
-            0
-        } else {
-            self.keys.modifiers()
         };
-        rec.add_key(vk, mods, now, tz);
+        if self.dedup.should_record(KeySource::Raw, vk, tick_ms) {
+            rec.add_key(vk, mods, now, tz);
+        }
     }
 
     fn on_mouse(&mut self, m: RAWMOUSE, rec: &mut Recorder, now: i64) {
@@ -200,24 +343,17 @@ impl InputTracker {
 
     /// 锁屏 / 睡眠 / 暂停时清空按下状态和光标位置。
     pub fn reset(&mut self) {
-        self.keys.clear();
-        self.excluded_modifiers.clear();
+        self.raw_keys.clear();
+        self.ll_keys.clear();
+        self.dedup.clear();
         self.wheel_acc = 0;
         self.invalidate_monitors();
     }
 
     /// 定时校正：丢了抬起事件（例如管理员窗口在前台时松开）的键，按系统真实状态清掉。
     pub fn reconcile_keys(&mut self) {
-        if !self.keys.any_down() {
-            return;
-        }
-        for vk in 1..=254u8 {
-            if self.keys.is_down(vk) && unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 == 0
-            {
-                self.keys.release(vk);
-                self.excluded_modifiers.release(vk);
-            }
-        }
+        self.raw_keys.reconcile();
+        self.ll_keys.reconcile();
     }
 }
 
@@ -253,7 +389,7 @@ mod tests {
         r.set_shortcuts(&echo_core::shortcuts::defaults());
         let mut tracker = InputTracker::default();
         let mut send = |rec: &mut Recorder, vk, flags| {
-            tracker.on_key(
+            tracker.on_key_at(
                 RAWKEYBOARD {
                     VKey: vk,
                     Flags: flags,
@@ -261,6 +397,7 @@ mod tests {
                 },
                 rec,
                 101,
+                1000,
                 &FixedOffset(0),
             );
         };
@@ -294,6 +431,172 @@ mod tests {
         for name in ["Alt+Tab", "Win+Tab", "Win+D", "Ctrl+Shift+C"] {
             assert!(shortcuts.iter().any(|sc| sc.combo == name && sc.count == 1));
         }
+    }
+
+    #[test]
+    fn ll_hook_captures_swallowed_global_hotkeys_and_dedups_normal_keys() {
+        use echo_core::daytime::{DayStart, FixedOffset};
+        let mut r = Recorder::new(DayStart::default());
+        r.set_shortcuts(&["Ctrl+Alt+A".to_string(), "Ctrl+C".to_string()]);
+        r.set_foreground(Some(1), 100);
+        let tz = FixedOffset(0);
+        let mut t = InputTracker::default();
+        let up = RI_KEY_BREAK as u16;
+
+        let ll = |vkey, scan, is_up| LlKeyEvent {
+            vkey,
+            scan,
+            ri_flags: 0,
+            is_up,
+        };
+
+        // 1. 普通 Ctrl+C：LL 与 Raw Input 同时到达，应只计 1 次快捷键与 2 次按键（Ctrl + C）
+        t.on_ll_key_at(ll(0xA2, 0x1D, false), &mut r, 101, 1000, &tz);
+        t.on_key_at(
+            RAWKEYBOARD {
+                VKey: 0x11,
+                MakeCode: 0x1D,
+                Flags: 0,
+                ..Default::default()
+            },
+            &mut r,
+            101,
+            1002,
+            &tz,
+        );
+        t.on_ll_key_at(ll(b'C' as u16, 0x2E, false), &mut r, 101, 1010, &tz);
+        t.on_key_at(
+            RAWKEYBOARD {
+                VKey: b'C' as u16,
+                MakeCode: 0x2E,
+                Flags: 0,
+                ..Default::default()
+            },
+            &mut r,
+            101,
+            1011,
+            &tz,
+        );
+        t.on_ll_key_at(ll(b'C' as u16, 0x2E, true), &mut r, 101, 1030, &tz);
+        t.on_key_at(
+            RAWKEYBOARD {
+                VKey: b'C' as u16,
+                MakeCode: 0x2E,
+                Flags: up,
+                ..Default::default()
+            },
+            &mut r,
+            101,
+            1031,
+            &tz,
+        );
+        t.on_ll_key_at(ll(0xA2, 0x1D, true), &mut r, 101, 1040, &tz);
+        t.on_key_at(
+            RAWKEYBOARD {
+                VKey: 0x11,
+                MakeCode: 0x1D,
+                Flags: up,
+                ..Default::default()
+            },
+            &mut r,
+            101,
+            1041,
+            &tz,
+        );
+
+        // 2. 全局热键 Ctrl+Alt+A（如 QQ 截图）：Ctrl 和 Alt 到达两路，但主键 A 被 RegisterHotKey 拦截只到 LL
+        t.on_ll_key_at(ll(0xA2, 0x1D, false), &mut r, 102, 2000, &tz);
+        t.on_key_at(
+            RAWKEYBOARD {
+                VKey: 0x11,
+                MakeCode: 0x1D,
+                Flags: 0,
+                ..Default::default()
+            },
+            &mut r,
+            102,
+            2001,
+            &tz,
+        );
+        t.on_ll_key_at(ll(0xA4, 0x38, false), &mut r, 102, 2010, &tz);
+        t.on_key_at(
+            RAWKEYBOARD {
+                VKey: 0x12,
+                MakeCode: 0x38,
+                Flags: 0,
+                ..Default::default()
+            },
+            &mut r,
+            102,
+            2011,
+            &tz,
+        );
+        t.on_ll_key_at(ll(b'A' as u16, 0x1E, false), &mut r, 102, 2020, &tz);
+        t.on_ll_key_at(ll(b'A' as u16, 0x1E, true), &mut r, 102, 2050, &tz);
+        t.on_ll_key_at(ll(0xA4, 0x38, true), &mut r, 102, 2060, &tz);
+        t.on_ll_key_at(ll(0xA2, 0x1D, true), &mut r, 102, 2070, &tz);
+
+        // 3. 极速双击 A（即使两路消息乱序到达）：精确计 2 次
+        t.on_ll_key_at(ll(b'A' as u16, 0x1E, false), &mut r, 103, 3000, &tz);
+        t.on_ll_key_at(ll(b'A' as u16, 0x1E, true), &mut r, 103, 3020, &tz);
+        t.on_ll_key_at(ll(b'A' as u16, 0x1E, false), &mut r, 103, 3050, &tz);
+        t.on_key_at(
+            RAWKEYBOARD {
+                VKey: b'A' as u16,
+                MakeCode: 0x1E,
+                Flags: 0,
+                ..Default::default()
+            },
+            &mut r,
+            103,
+            3052,
+            &tz,
+        );
+        t.on_key_at(
+            RAWKEYBOARD {
+                VKey: b'A' as u16,
+                MakeCode: 0x1E,
+                Flags: up,
+                ..Default::default()
+            },
+            &mut r,
+            103,
+            3053,
+            &tz,
+        );
+        t.on_key_at(
+            RAWKEYBOARD {
+                VKey: b'A' as u16,
+                MakeCode: 0x1E,
+                Flags: 0,
+                ..Default::default()
+            },
+            &mut r,
+            103,
+            3054,
+            &tz,
+        );
+
+        let delta = r.live_delta(104);
+        assert_eq!(
+            delta
+                .shortcuts
+                .iter()
+                .find(|s| s.combo == "Ctrl+C")
+                .map(|s| s.count),
+            Some(1)
+        );
+        assert_eq!(
+            delta
+                .shortcuts
+                .iter()
+                .find(|s| s.combo == "Ctrl+Alt+A")
+                .map(|s| s.count),
+            Some(1)
+        );
+        // 总按键：Ctrl+C(2) + Ctrl+Alt+A(3) + 双击A(2) = 7
+        let total_keys: i64 = delta.input.iter().map(|m| m.counts.keys).sum();
+        assert_eq!(total_keys, 7);
     }
 
     #[test]

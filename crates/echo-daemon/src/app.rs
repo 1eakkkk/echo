@@ -24,6 +24,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::foreground::Hook;
 use crate::input::InputTracker;
+use crate::keyhook::KeyHook;
 use crate::pipe::PipeServer;
 use crate::recorder::Recorder;
 use crate::scheduler::Scheduler;
@@ -61,6 +62,7 @@ pub struct Daemon {
     pub tray: Tray,
     pub pipe: Option<PipeServer>,
     pub hook: Option<Hook>,
+    pub key_hook: Option<KeyHook>,
     pub scheduler: Scheduler,
     pub toaster: Toaster,
     pub started_at: i64,
@@ -101,6 +103,7 @@ impl Daemon {
             tray: Tray::new(hwnd),
             pipe: None,
             hook: None,
+            key_hook: None,
             scheduler: Scheduler::default(),
             toaster: Toaster::default(),
             started_at: now,
@@ -127,6 +130,10 @@ impl Daemon {
         let hwnd = self.hwnd;
         if !input::register(hwnd) {
             echo_core::log_error!("注册 Raw Input 失败");
+        }
+        self.key_hook = KeyHook::install(hwnd);
+        if self.key_hook.is_none() {
+            echo_core::log_warn!("安装低级键盘钩子失败，全局快捷键可能漏记");
         }
         self.hook = Hook::install(hwnd);
         if self.hook.is_none() {
@@ -421,6 +428,7 @@ impl Daemon {
             }
         }
         self.hook = None;
+        self.key_hook = None;
         echo_core::log_info!("daemon 退出（{kind:?}）");
     }
 }
