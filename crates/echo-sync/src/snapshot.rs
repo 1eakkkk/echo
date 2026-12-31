@@ -48,7 +48,6 @@ pub const CFG_PATHS: &[&str] = &[
     "rituals.weekly_report",
     "rituals.milestones",
     "rituals.holidays",
-    "rituals.birthday",
     "rituals.recap_missed_wrap_up",
     "dnd.when_fullscreen",
     "dnd.follow_focus_assist",
@@ -1479,7 +1478,10 @@ mod tests {
             minutes_per_day: 30,
             enabled: true,
         });
+        cfg.rituals.birthday = Some("01-02".into());
         let mut map = capture_config(&cfg);
+        assert!(!map.contains_key("cfg|rituals.birthday"));
+        assert!(validate_key("cfg|rituals.birthday", None).is_err());
         map.insert(
             "ach|keys_1m".into(),
             json!({"progress": 12345, "unlocked_at": 1700000000000i64}),
@@ -1487,6 +1489,7 @@ mod tests {
         let snap = Snapshot::new(map);
 
         let mut target = config();
+        target.rituals.birthday = Some("03-04".into());
         let changed = apply_config_snapshot(&mut target, &snap).unwrap();
         assert!(changed);
         assert_eq!(
@@ -1494,6 +1497,7 @@ mod tests {
             echo_core::config::AccentPreset::Mint
         );
         assert!(target.reminders.eye.enabled);
+        assert_eq!(target.rituals.birthday.as_deref(), Some("03-04"));
         assert_eq!(target.reminders.app_limits.len(), 1);
         // 不参与同步的字段不变
         assert_eq!(target.record.utc_offset_minutes, Some(480));
