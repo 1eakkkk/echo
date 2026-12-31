@@ -26,7 +26,7 @@ Write-Host '==> build Echo.exe (debug)' -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit $LASTEXITCODE)" }
 
 $exe = Join-Path $root 'target\debug\Echo.exe'
-$pages = 'home,screen,keyboard,notifications,settings,achievements,report'
+$pages = 'home,screen,keyboard,gamepad,notifications,settings,achievements,report,settings-sync-provider-picker'
 $env:ECHO_NO_DAEMON = '1'  # 演示数据不需要后台记录
 $env:ECHO_DATA_DIR = $Data
 

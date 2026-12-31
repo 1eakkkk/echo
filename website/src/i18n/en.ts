@@ -9,7 +9,7 @@ export const en: Dict = {
   meta: {
     title: "Echo · Every day with your Windows deserves to be remembered",
     description:
-      "Echo is a digital life diary for Windows. It quietly notes which apps you used, how many keys you pressed and how far your mouse travelled, then tells you about it in a warm, non-judgemental way. Counts only, never content. Your data stays on your PC.",
+      "Echo is a digital life diary for Windows. It quietly notes which apps you used, how many keys you pressed and how far your mouse travelled, then tells you about it in a warm, non-judgemental way. Counts only, never content. Data stays on your PC by default.",
   },
   langName: "English",
   langSwitch: "中文",
@@ -85,7 +85,7 @@ export const en: Dict = {
     toc: ["Screen time", "Keyboard", "Rituals & reminders", "Reports & achievements", "Appearance"],
     screen: {
       title: "See where the time went, at a glance.",
-      body: "Look back by day, week or month: a 24-hour timeline, a stacked bar for each day, a calendar heatmap for the month. Open any app to see every moment it spent with you.",
+      body: "See daily, weekly and monthly trends. Each block in the treemap shows an app’s share of screen time. Select a block to explore individual sessions.",
       points: [
         "Counts only the foreground app, so split screens and multiple monitors are never double-counted",
         "Pauses after 5 idle minutes, but keeps counting while you watch a video or present",
@@ -101,7 +101,7 @@ export const en: Dict = {
     },
     keyboard: {
       title: "Go on, press a few keys.",
-      body: "Echo draws a heatmap of your real keyboard, your favourite shortcuts and the rhythm of your typing through the day. This demo works the same way: it counts presses and never records what you type.",
+      body: "Choose from eight layouts to see a keyboard heatmap, shortcut shares and hourly activity. Try the demo below. It only counts presses in this page’s memory.",
       counter: "Keys pressed on this page",
       unit: "",
       hint: "Type anything on your keyboard",
@@ -207,7 +207,7 @@ export const en: Dict = {
     },
     look: {
       title: "Pick a colour you like.",
-      body: "Six accent colours, light and dark themes, or follow your system. Give it a try: this website changes too. Bobo stays apricot, always.",
+      body: "Try six preset colours and switch between light and dark themes. The desktop app also offers a custom accent colour, installed fonts and four text sizes. Bobo stays apricot.",
       themeTitle: "Theme",
     },
   },
@@ -223,7 +223,7 @@ export const en: Dict = {
       { icon: "keyboard", title: "Counts only", text: "No typed text, and no record of the order of your keystrokes." },
       { icon: "monitor", title: "Local by default", text: "Your data stays on your PC by default. No telemetry, no accounts. Multi-device sync is an optional storage feature (WebDAV, cloud drives, FTP/SMB) you turn on yourself." },
       { icon: "eye", title: "No window titles", text: "Echo knows the app, never which document or web page you had open." },
-      { icon: "minus", title: "Exclude apps", text: "Pick apps that will never be recorded." },
+      { icon: "minus", title: "Choose what counts", text: "Exclude apps and folders, or limit tracking to an allowlist." },
       { icon: "pause", title: "Pause anytime", text: "Pause for 30 minutes, an hour or until tomorrow from the tray." },
       { icon: "download", title: "Take it with you", text: "Export to CSV or JSON whenever you like. It's your data." },
       { icon: "trash-2", title: "Wipe it", text: "Delete all usage records in one click, or when you uninstall." },
@@ -232,7 +232,7 @@ export const en: Dict = {
   light: {
     eyebrow: "Lightweight",
     title: "So light you'll forget it's there.",
-    body: "The background part is a tiny native process that reacts to events instead of polling. The interface starts only when you open it, and exits completely when you close it. No WebView, no Electron, no browser engine sitting in memory.",
+    body: "A native Windows process handles input and app changes. Frequent controller polling is limited to connected gamepads. The interface starts when opened and exits when closed, without a browser engine running in the background.",
     daemon: { name: "EchoDaemon.exe", role: "Background", desc: "Recording, tray, reminders", tag: "Always on" },
     ui: { name: "Echo.exe", role: "Interface", desc: "Starts when opened, exits when closed", tag: "On demand" },
     pipe: "Local named pipe",
@@ -240,10 +240,10 @@ export const en: Dict = {
     stats: [
       { value: "< 8", unit: "MB", label: "Background memory" },
       { value: "< 0.1", unit: "%", label: "Average CPU" },
-      { value: "0", unit: "B", label: "Data uploaded" },
+      { value: "0", unit: "B", label: "Telemetry uploaded" },
     ],
     stack: ["Rust", "Slint", "Win32", "SQLite"],
-    note: "These are design targets. Measured numbers for the installed build will be published with the release.",
+    note: "Memory and CPU figures are design targets. Usage varies with connected controllers, sync activity and data imports.",
   },
   gallery: {
     eyebrow: "Screens",
@@ -253,6 +253,8 @@ export const en: Dict = {
       { id: "home", label: "Home", icon: "house" },
       { id: "screen", label: "Screen time", icon: "monitor" },
       { id: "keyboard", label: "Keyboard", icon: "keyboard" },
+      { id: "gamepad", label: "Gamepad", icon: "gamepad-2" },
+      { id: "settings-sync-provider-picker", label: "Sync", icon: "cloud" },
       { id: "notifications", label: "Notifications", icon: "bell" },
       { id: "report", label: "Reports", icon: "file-text" },
       { id: "achievements", label: "Achievements", icon: "trophy" },
@@ -267,11 +269,15 @@ export const en: Dict = {
     items: [
       {
         q: "Does Echo record what I type?",
-        a: "No. Echo only counts total keystrokes per minute, how often each key was pressed per hour, and how often common shortcuts like Ctrl+C were used. It never stores typed text or the order of keys, so what you typed cannot be reconstructed.",
+        a: "No. Echo counts key presses without keeping text or the order of your keystrokes. By default, it only counts the shortcuts you select. You can opt in to track up to 256 distinct combinations a day.",
       },
       {
         q: "Does it connect to the internet?",
-        a: "By default only to check for updates: once a day it asks GitHub whether a new version exists. Nothing is uploaded, and you can turn it off in Settings. You can also pick WebDAV, a cloud drive, FTP(S) or SMB in Settings → Multi-device sync to merge daily summaries, achievements and some appearance / reminder settings across your Windows PCs, with an automatic local snapshot you can roll back. There are no accounts and no telemetry; by default your data lives only in %LOCALAPPDATA%\\Echo on your PC.",
+        a: "Echo checks GitHub for updates by default. You can turn this off. If you use sync, signing in, previewing and syncing contact your chosen provider. Remote JSON files include app names, activity times, input counts, achievements and selected preferences. Use a private folder and an encrypted connection.",
+      },
+      {
+        q: "Can I track a gamepad?",
+        a: "Connect an XInput controller and press Ctrl+4 to see a button heatmap, trigger counts and estimated stick travel. Xbox, PS and Switch change the button labels only. Gamepad statistics stay on this PC and are excluded from sync.",
       },
       {
         q: "Is there a macOS or Linux version?",
@@ -283,11 +289,11 @@ export const en: Dict = {
       },
       {
         q: "My antivirus flagged it. Why?",
-        a: "Echo counts keystrokes system-wide, which some security tools treat with caution. Release builds will be code-signed to reduce false positives, and you can always review the source on GitHub and build it yourself.",
+        a: "Echo uses Windows input APIs to count keystrokes across apps. Download the installer from GitHub Releases and compare its SHA-256 checksum with SHA256SUMS.txt. You can also review the source and build it yourself.",
       },
       {
         q: "How do I delete all my data?",
-        a: "Go to Settings → Privacy & data to delete all usage records. When you uninstall Echo, the installer also asks whether to remove the data folder.",
+        a: "Clear local activity in Settings → Privacy & data. Sync snapshots, pre-import backups and exported files are kept separately. You can remove the data folder during uninstall. Manage remote files separately if you enabled sync.",
       },
     ],
   },

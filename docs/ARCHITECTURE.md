@@ -54,7 +54,7 @@
 
 **主题**：所有颜色 token 放在 Slint 的全局 `Theme` 单例里。用户在设置中更换强调色时只改这一处；波波的颜色固定，不受影响。
 
-**字体**：构建时嵌入 `assets/fonts/` 的字体文件。仅当 HarmonyOS Sans SC 的 400 / 500 / 700 三个字重都已注册时使用该家族，否则用 Microsoft YaHei UI。选择系统字体并不自动排除嵌入文件，发布前仍需核对许可，见 [S2](spikes.md)。
+**字体**　默认使用系统的 Microsoft YaHei UI，可在设置中选择本机字体和文字大小。构建时仅当 HarmonyOS Sans SC 的 Regular、Medium、Bold 文件齐全时才嵌入这三个字重，仓库现有的拉丁版 Regular 不打包。见[字体说明](../assets/fonts/README.md)。
 
 **图标**：使用 Lucide 图标（ISC 许可）的 SVG，统一 1.75px 线宽，放在 `assets/icons/`。
 
