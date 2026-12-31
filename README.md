@@ -59,6 +59,20 @@
       </picture>
     </td>
   </tr>
+  <tr>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/gamepad-dark.png">
+        <img src="docs/screenshots/gamepad-light.png" alt="手柄统计">
+      </picture>
+    </td>
+    <td>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/achievements-dark.png">
+        <img src="docs/screenshots/achievements-light.png" alt="成就">
+      </picture>
+    </td>
+  </tr>
 </table>
 
 ## 功能
