@@ -30,7 +30,7 @@ pub fn normalize_vk(vkey: u16, make: u16, flags: u16) -> Option<u8> {
         VK_SHIFT if e0 => return None,
         VK_SHIFT if make == SCAN_RSHIFT => VK_RSHIFT,
         VK_SHIFT => VK_LSHIFT,
-        VK_CONTROL if flags & RI_KEY_E1 != 0 => return None,
+        VK_CONTROL | 0xA2 if flags & RI_KEY_E1 != 0 => return None,
         VK_CONTROL if e0 => VK_RCONTROL,
         VK_CONTROL => VK_LCONTROL,
         VK_MENU if e0 => VK_RMENU,
@@ -121,6 +121,7 @@ mod tests {
         assert_eq!(normalize_vk(0x11, 0x1D, 0), Some(VK_LCONTROL));
         assert_eq!(normalize_vk(0x11, 0x1D, RI_KEY_E0), Some(VK_RCONTROL));
         assert_eq!(normalize_vk(0x11, 0x1D, RI_KEY_E1), None);
+        assert_eq!(normalize_vk(0xA2, 0x1D, RI_KEY_E1), None);
         assert_eq!(normalize_vk(0x12, 0x38, RI_KEY_E0), Some(VK_RMENU));
         assert_eq!(normalize_vk(0x41, 0x1E, 0), Some(0x41));
         assert_eq!(normalize_vk(0xFF, 0, 0), None);

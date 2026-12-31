@@ -47,6 +47,8 @@ pub const META_PAUSE: &str = "daemon.paused_until";
 const UPDATE_FIRST_DELAY: i64 = 10 * 60;
 /// 之后每隔多久启动一次检查（Echo.exe 内部还会按 20 小时节流）
 const UPDATE_EVERY: i64 = 6 * 3600;
+/// 怀疑低级键盘钩子被系统静默移除后，重装的最小冷却间隔（秒）
+const KEY_HOOK_REINSTALL_COOLDOWN: i64 = 60;
 
 pub struct Daemon {
     pub hwnd: HWND,
@@ -63,6 +65,7 @@ pub struct Daemon {
     pub pipe: Option<PipeServer>,
     pub hook: Option<Hook>,
     pub key_hook: Option<KeyHook>,
+    last_key_hook_reinstall: i64,
     pub scheduler: Scheduler,
     pub toaster: Toaster,
     pub started_at: i64,
@@ -104,6 +107,7 @@ impl Daemon {
             pipe: None,
             hook: None,
             key_hook: None,
+            last_key_hook_reinstall: 0,
             scheduler: Scheduler::default(),
             toaster: Toaster::default(),
             started_at: now,
@@ -134,6 +138,9 @@ impl Daemon {
         self.key_hook = KeyHook::install(hwnd);
         if self.key_hook.is_none() {
             echo_core::log_warn!("安装低级键盘钩子失败，全局快捷键可能漏记");
+        } else {
+            self.input
+                .mark_hook_reinstalled(crate::keyhook::callback_count());
         }
         self.hook = Hook::install(hwnd);
         if self.hook.is_none() {
@@ -378,7 +385,12 @@ impl Daemon {
                 self.rec.note_input(last, threshold);
             }
         }
+        if crate::keyhook::take_dropped() {
+            echo_core::log_warn!("低级键盘钩子消息队列已满，正在校正按键状态");
+            self.input.reconcile_keys();
+        }
         self.input.reconcile_keys();
+        self.maybe_reinstall_key_hook(now);
 
         if now - self.last_flush_try >= FLUSH_SECS || now < self.last_flush_try {
             let cut = self.commit_point(now);
@@ -401,6 +413,26 @@ impl Daemon {
         self.next_update_check = now + UPDATE_EVERY;
         if self.config.update.auto_check && !cfg!(debug_assertions) {
             crate::events::spawn_update_check();
+        }
+    }
+
+    /// 如果持续收到物理 Raw 按键但低级钩子毫无反应，尝试卸载并重新安装钩子。
+    fn maybe_reinstall_key_hook(&mut self, now: i64) {
+        if self.key_hook.is_none()
+            || !self.input.needs_hook_reinstall()
+            || now - self.last_key_hook_reinstall < KEY_HOOK_REINSTALL_COOLDOWN
+        {
+            return;
+        }
+        self.last_key_hook_reinstall = now;
+        self.key_hook = None;
+        self.key_hook = KeyHook::install(self.hwnd);
+        self.input
+            .mark_hook_reinstalled(crate::keyhook::callback_count());
+        if self.key_hook.is_some() {
+            echo_core::log_warn!("低级键盘钩子疑似已被系统超时移除，已重新安装");
+        } else {
+            echo_core::log_warn!("重新安装低级键盘钩子失败，暂退回纯 Raw Input");
         }
     }
 
