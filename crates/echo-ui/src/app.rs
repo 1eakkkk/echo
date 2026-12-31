@@ -11,7 +11,7 @@ use std::thread::{self, JoinHandle};
 
 use echo_core::Db;
 use echo_core::config::Config;
-use echo_core::ipc::Request;
+use echo_core::ipc::{Request, Response};
 
 use crate::Page;
 use crate::ipc_client::{DEFAULT_TIMEOUT, request};
@@ -50,9 +50,19 @@ impl AppCtx {
         self.config.borrow()
     }
 
-    /// 配置落盘成功后才更新界面内存，并通知后台重载。
+    pub fn read_config(&self) -> Option<Config> {
+        let path = self.config_path.as_deref()?;
+        Config::load(path)
+            .map_err(|e| echo_core::log_warn!("读取配置失败：{e}"))
+            .ok()
+    }
+
+    /// 在磁盘上的最新配置上编辑，保留同步或其他设置页刚保存的内容。
+    /// 读失败时不允许用内存里的旧值（或默认值）覆盖记录规则。
     pub fn update_config(&self, f: impl FnOnce(&mut Config)) -> bool {
-        let mut next = self.config().clone();
+        let Some(mut next) = self.read_config() else {
+            return false;
+        };
         f(&mut next);
         if !self.save_config(&next) {
             return false;
@@ -63,22 +73,14 @@ impl AppCtx {
 
     /// 从磁盘重新读取配置（多端同步可能已改写 config.toml）。返回是否有变化。
     pub fn reload_config_from_disk(&self) -> bool {
-        let Some(path) = &self.config_path else {
+        let Some(next) = self.read_config() else {
             return false;
         };
-        match Config::load(path) {
-            Ok(next) => {
-                let changed = next != *self.config.borrow();
-                if changed {
-                    *self.config.borrow_mut() = next;
-                }
-                changed
-            }
-            Err(e) => {
-                echo_core::log_warn!("重新读取配置失败：{e}");
-                false
-            }
+        let changed = next != *self.config.borrow();
+        if changed {
+            *self.config.borrow_mut() = next;
         }
+        changed
     }
 
     /// 记录范围和时区必须与后台一致，保存失败时继续使用上一次的配置。
@@ -199,8 +201,14 @@ impl PipeClient {
         if !pending.swap(true, Ordering::Relaxed) {
             self.enqueue(move |pipe| {
                 pending.store(false, Ordering::Relaxed);
-                if let Err(e) = request(pipe, &Request::ReloadConfig, DEFAULT_TIMEOUT) {
-                    echo_core::log_info!("通知 daemon 重新加载配置失败（可能没在运行）：{e}");
+                match request(pipe, &Request::ReloadConfig, DEFAULT_TIMEOUT) {
+                    Ok(Response::Error { message }) => {
+                        echo_core::log_warn!("后台未应用设置：{message}")
+                    }
+                    Err(e) => {
+                        echo_core::log_info!("通知 daemon 重新加载配置失败（可能没在运行）：{e}")
+                    }
+                    _ => {}
                 }
             });
         }

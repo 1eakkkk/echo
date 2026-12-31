@@ -373,7 +373,7 @@ export component SettingsPage {
                         spacing: 0;
 
                         if SettingsData.record-failed: Label {
-                            text: "保存失败，已恢复之前的记录规则。请检查数据目录的写入权限。";
+                            text: "未保存更改。请检查 config.toml 格式及数据目录的读写权限。";
                             color: Theme.danger;
                             wrap: word-wrap;
                         }

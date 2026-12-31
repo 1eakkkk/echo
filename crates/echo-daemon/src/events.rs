@@ -263,13 +263,13 @@ impl Daemon {
         }
     }
 
-    pub fn reload_config(&mut self) {
+    pub fn reload_config(&mut self) -> bool {
         let stamp = config_stamp(&self.config_path);
         let next = match Config::load(&self.config_path) {
             Ok(cfg) => cfg,
             Err(e) => {
                 echo_core::log_warn!("配置读取失败，沿用当前记录规则：{e}");
-                return;
+                return false;
             }
         };
         // 只有成功读到配置才更新戳记；读取失败时保留旧戳记，下次前台/计时器事件还会再试
@@ -324,6 +324,7 @@ impl Daemon {
         self.scheduler.on_config(&self.config);
         self.refresh_tray(now_unix());
         echo_core::log_info!("已重新读取配置");
+        true
     }
 
     /// UI 删除全部数据之后：清空 app_id 缓存、未落盘数据和提醒状态，重新解析前台。
@@ -423,8 +424,14 @@ impl Daemon {
             }
             Request::GetLiveDelta => (Response::LiveDelta(self.rec.live_delta(now)), false),
             Request::ReloadConfig => {
-                self.reload_config();
-                (Response::Ok, false)
+                let status = if self.reload_config() {
+                    Response::Ok
+                } else {
+                    Response::Error {
+                        message: "配置读取失败，仍在使用原来的记录规则".into(),
+                    }
+                };
+                (status, false)
             }
             Request::Pause { duration } => {
                 self.pause(duration);
@@ -631,7 +638,10 @@ mod tests {
         let mut next = d.config.clone();
         next.record.excluded_paths = vec![r"D:\Games".into()];
         next.save(&path).unwrap();
-        d.reload_config();
+        assert!(matches!(
+            d.handle_request(Request::ReloadConfig).0,
+            Response::Ok
+        ));
 
         // 排除别的文件夹不应该打断当前应用正在计时的那段：
         // 重载后仍然只有一段从 100 开始、还没结束的前台区间
@@ -663,6 +673,10 @@ mod tests {
         // 错误的配置不能撤掉已生效的排除规则。
         std::fs::write(&path, "[record").unwrap();
         d.sync_config_if_changed();
+        assert!(matches!(
+            d.handle_request(Request::ReloadConfig).0,
+            Response::Error { .. }
+        ));
         assert!(!d.set_app_path(r"C:\work.exe", 140));
         drop(d);
         std::fs::remove_file(path).unwrap();

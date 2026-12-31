@@ -75,6 +75,25 @@ fn preferences_and_first_sync() {
         [r"\\server\private"]
     );
 
+    let path = dir.join("config.toml");
+    let mut latest = Config::load(&path).unwrap();
+    latest.record.excluded_paths.push(r"C:\private".into());
+    latest.save(&path).unwrap();
+    assert!(ctx.update_record(|r| r.idle_minutes = 10));
+    assert_eq!(
+        ctx.config().record.excluded_paths,
+        latest.record.excluded_paths
+    );
+    let current = ctx.config().clone();
+    std::fs::write(&path, "[record").unwrap();
+    data.invoke_remove_excluded_path(r"C:\private".into());
+    assert!(data.get_record_failed());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[record");
+    assert_eq!(*ctx.config(), current);
+    current.save(&path).unwrap();
+    data.invoke_remove_excluded_path(r"C:\private".into());
+    assert!(!data.get_record_failed());
+
     assert!(!keyboard.get_capture_all_shortcuts());
     keyboard.invoke_set_capture_all_shortcuts(true);
     assert!(

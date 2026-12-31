@@ -160,6 +160,12 @@ impl HomeState {
 
     fn start_daemon(self: &Rc<Self>) {
         let Some(ui) = self.ui.upgrade() else { return };
+        let data = ui.global::<HomeData>();
+        let readable = self.ctx.read_config().is_some();
+        data.set_config_error(!readable);
+        if !readable {
+            return;
+        }
         let path = std::env::current_exe().map(|exe| exe.with_file_name("EchoDaemon.exe"));
         match path.and_then(|p| std::process::Command::new(p).spawn()) {
             Ok(_) => {

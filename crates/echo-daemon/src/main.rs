@@ -156,7 +156,14 @@ fn run() -> i32 {
     let (Ok(db_path), Ok(config_path)) = (paths::db_path(), paths::config_path()) else {
         return 1;
     };
-    let config = Config::load_or_default(&config_path);
+    // 首次启动没有文件时 Config::load 返回默认配置。已有文件损坏时不能绕过记录范围。
+    let config = match Config::load(&config_path) {
+        Ok(config) => config,
+        Err(e) => {
+            echo_core::log_error!("无法读取 config.toml，未启动记录：{e}");
+            return 1;
+        }
+    };
     let db = match Db::open(&db_path) {
         Ok(db) => db,
         Err(e) => {

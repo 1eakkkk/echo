@@ -26,6 +26,7 @@ export global HomeData {
     /// daemon 是否在运行（管道连得上）；没运行时显示「后台记录未运行」和启动按钮
     in-out property <bool> daemon-running: true;
     in-out property <bool> daemon-starting;
+    in-out property <bool> config-error;
 
     // 今日屏幕时间
     in-out property <int> screen-hours;
@@ -204,8 +205,9 @@ export component HomePage {
 
         if !HomeData.daemon-running: Callout {
             icon: Icons.pause;
-            text: "后台记录没有在运行";
-            detail: "启动后，Echo 会继续安静地记下你和电脑的每一天";
+            text: HomeData.config-error ? "无法读取记录规则，后台未启动" : "后台记录没有在运行";
+            detail: HomeData.config-error ? "请检查数据目录中的 config.toml，修复后重新启动记录。"
+                : "启动后，Echo 会继续安静地记下你和电脑的每一天";
             Button {
                 kind: ButtonKind.primary;
                 text: HomeData.daemon-starting ? "正在启动…" : "启动记录";
