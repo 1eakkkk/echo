@@ -4,6 +4,7 @@
 import { Theme } from "../theme.slint";
 import { ScrollView, PageHeader, Card, Label, Divider, VDivider, Dropdown, Switch, Button, ButtonKind, Icon, Icons, Bobo, BoboPose } from "../components.slint";
 import { SettingsNav, ThemeChoice, SettingRow, AccentSwatch, AppPicker, ConfirmDialog } from "settings-parts.slint";
+import { SyncData, SyncSection, SyncDialogs } from "settings-sync.slint";
 import { DeveloperPanel } from "developer.slint";
 import { MigrationPage, MigrationData } from "migration.slint";
 import { BirthdayPicker, BirthdayData } from "../components/celebrate-birthday.slint";
@@ -338,8 +339,10 @@ export component SettingsPage {
                         }
                     }
 
+                    if root.section == 2: SyncSection { }
+
                     // ------------------------------------------------ 隐私与数据
-                    if root.section == 2: Card {
+                    if root.section == 3: Card {
                         flat: true;
                         title: "本机数据";
                         spacing: 0;
@@ -355,7 +358,7 @@ export component SettingsPage {
                             }
                             Label {
                                 horizontal-stretch: 1;
-                                text: "所有数据只保存在这台电脑上，Echo 不联网。按键只计数，不记录内容。";
+                                text: "数据默认只保存在本机。启用多端同步后，选定的存储服务会收到统计汇总和部分设置。";
                                 color: Theme.text-2;
                                 wrap: word-wrap;
                             }
@@ -437,13 +440,13 @@ export component SettingsPage {
                         }
                     }
 
-                    if root.section == 4: DeveloperPanel {
+                    if root.section == 5: DeveloperPanel {
                         status: SettingsData.pause-status;
                         version: SettingsData.version;
                     }
 
                     // ------------------------------------------------ 关于
-                    if root.section == 3: Card {
+                    if root.section == 4: Card {
                         flat: true;
                         spacing: Theme.space-16;
 
@@ -524,10 +527,15 @@ export component SettingsPage {
         width: root.width;
         height: root.height;
         title: "删除全部数据？";
-        message: "将永久清空当前数据库中的使用记录、统计、成就和仪式。设置、导出文件和 backups 中的导入前备份会保留。";
+        message: "将清空本机的使用记录、统计、成就和仪式。设置、快照、导出和导入前备份会保留。下次同步会移除本机上传的记录，并重新下载其他设备的汇总。";
         confirm-text: SettingsData.deleting ? "正在删除…" : "删除";
         busy: SettingsData.deleting;
         confirmed => { SettingsData.delete-all(); }
         cancelled => { SettingsData.confirm-delete = false; }
+    }
+    if SyncData.sync-editing || SyncData.sync-provider-picker-open
+        || SyncData.sync-snapshots-open || SyncData.confirm-sync-rollback: SyncDialogs {
+        width: root.width;
+        height: root.height;
     }
 }

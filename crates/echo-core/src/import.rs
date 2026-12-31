@@ -131,6 +131,19 @@ struct Tables {
     achievement: Vec<AchievementRow>,
     ritual_log: Vec<RitualRow>,
     notification_log: Vec<NotificationRow>,
+    // 同步副本从存储服务重建，导入时跳过，避免重复计数和加载整份副本。
+    #[serde(default, rename = "sync_device")]
+    _sync_device: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "sync_day")]
+    _sync_day: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "sync_focus")]
+    _sync_focus: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "sync_input")]
+    _sync_input: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "sync_key_hour")]
+    _sync_key_hour: Option<serde::de::IgnoredAny>,
+    #[serde(default, rename = "sync_shortcut")]
+    _sync_shortcut: Option<serde::de::IgnoredAny>,
     meta: Vec<MetaRow>,
 }
 

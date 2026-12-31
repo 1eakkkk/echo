@@ -88,7 +88,7 @@ fn migration_roundtrip() {
     };
     ui.global::<Router>().invoke_go(Page::Settings);
     let settings = ui.global::<SettingsData>();
-    settings.set_section(2);
+    settings.set_section(3);
     settings.invoke_import_json();
     shot("sources");
     assert!(m.get_open());

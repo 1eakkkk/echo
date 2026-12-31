@@ -246,6 +246,10 @@ impl Daemon {
         if self.config.record.shortcuts != next.record.shortcuts {
             self.rec.set_shortcuts(&next.record.shortcuts);
         }
+        if self.config.sync != next.sync {
+            self.sync_worker
+                .configure(self.hwnd, &self.config_path, &next.sync);
+        }
         self.config = next;
         let fixed = self.config.record.time_zone().fixed;
         if fixed != self.tz.fixed {
@@ -388,6 +392,16 @@ impl Daemon {
                 self.data_reset();
                 (Response::Ok, false)
             }
+            Request::SyncNow => {
+                let reply = if self.sync_worker.wake() {
+                    Response::Ok
+                } else {
+                    Response::Error {
+                        message: "多端同步未启动".into(),
+                    }
+                };
+                (reply, false)
+            }
             Request::Status => (
                 Response::Status(DaemonStatus {
                     version: env!("CARGO_PKG_VERSION").into(),
@@ -495,6 +509,7 @@ mod tests {
             std::ptr::null_mut(),
             echo_core::Db::open_in_memory().unwrap(),
             Config::default(),
+            Default::default(),
             Default::default(),
         )
     }
