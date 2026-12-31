@@ -6,11 +6,10 @@ use std::time::Duration;
 
 use echo_core::config::Sync as Settings;
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use crate::win::now_unix;
 
-pub const WM_APP_SYNC_RELOAD: u32 = WM_APP + 3;
 const AUTO_INTERVAL: Duration = Duration::from_secs(120);
 
 pub struct SyncWorker {
@@ -52,7 +51,7 @@ impl SyncWorker {
                             if outcome.config_changed {
                                 // SAFETY: 只投递无参数消息，窗口已销毁时 PostMessageW 返回失败。
                                 unsafe {
-                                    PostMessageW(hwnd as HWND, WM_APP_SYNC_RELOAD, 0, 0);
+                                    PostMessageW(hwnd as HWND, crate::messages::SYNC_RELOAD, 0, 0);
                                 }
                             }
                         }

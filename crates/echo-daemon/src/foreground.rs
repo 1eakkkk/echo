@@ -15,8 +15,6 @@ use windows_sys::core::BOOL;
 use crate::appinfo::{file_name, process_path};
 
 /// 只通知发生变化。等消息出队后再读取实际前台，避免使用过时的 HWND。
-pub const WM_APP_FOREGROUND: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 1;
-
 static TARGET: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 pub struct Hook(HWINEVENTHOOK);
@@ -56,7 +54,7 @@ unsafe extern "system" fn on_event(
 ) {
     let target = TARGET.load(Ordering::Relaxed);
     if !target.is_null() {
-        unsafe { PostMessageW(target, WM_APP_FOREGROUND, 0, 0) };
+        unsafe { PostMessageW(target, crate::messages::FOREGROUND, 0, 0) };
     }
 }
 

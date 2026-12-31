@@ -12,13 +12,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, GetSystemMetrics, HICON, HMENU,
     IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
     PostMessageW, SM_CXSMICON, SetForegroundWindow, SetMenuDefaultItem, TPM_BOTTOMALIGN,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_NULL,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
 };
 
 use crate::win::{copy_wide, wide};
 
 /// 托盘回调消息。
-pub const WM_APP_TRAY: u32 = WM_APP + 2;
 pub const NIN_SELECT: u32 = 0x400;
 pub const NIN_KEYSELECT: u32 = 0x401;
 
@@ -87,7 +86,7 @@ impl Tray {
         nid.hWnd = self.hwnd;
         nid.uID = 1;
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
-        nid.uCallbackMessage = WM_APP_TRAY;
+        nid.uCallbackMessage = crate::messages::TRAY;
         nid.hIcon = if self.is_night && !self.night.is_null() {
             self.night
         } else {

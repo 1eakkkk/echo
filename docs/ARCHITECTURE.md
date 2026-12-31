@@ -11,7 +11,8 @@
 │  单线程 Win32 消息循环         │  命名  │  Slint 界面                    │
 │  ├─ 隐藏的普通顶层窗口         │ 管道   │  ├─ 主窗口 (完全自绘)            │
 │  │   ├─ WM_INPUT  (Raw Input) │◀──────▶│  ├─ 仪式卡片小窗                │
-│  │   ├─ WinEvent 前台切换回调  │        │  └─ 报告 PNG 导出               │
+│  │   ├─ WH_KEYBOARD_LL 补抓   │        │  └─ 报告 PNG 导出               │
+│  │   ├─ WinEvent 前台切换回调  │        │                               │
 │  │   ├─ 会话 / 电源事件         │        │                               │
 │  │   └─ 托盘图标消息            │        │  使用 SQLite 读快照 (WAL)       │
 │  ├─ SetTimer: 落盘 / 空闲检测 │        └───────────────────────────────┘
@@ -77,7 +78,8 @@ Echo/
 │  │   └─ ipc.rs              # 命名管道协议定义
 │  ├─ echo-daemon/src/        # #![windows_subsystem = "windows"]
 │  │   ├─ main.rs             # 消息循环
-│  │   ├─ input.rs            # Raw Input
+│  │   ├─ input.rs            # Raw Input + 双路按键去重
+│  │   ├─ keyhook.rs          # 只读 WH_KEYBOARD_LL（补抓被占用的全局热键）
 │  │   ├─ foreground.rs       # 前台窗口追踪
 │  │   ├─ idle.rs             # 空闲检测
 │  │   ├─ tray.rs             # 托盘图标与菜单

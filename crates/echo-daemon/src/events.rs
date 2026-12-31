@@ -582,7 +582,7 @@ mod tests {
         unsafe {
             crate::wndproc(
                 std::ptr::null_mut(),
-                foreground::WM_APP_FOREGROUND,
+                crate::messages::FOREGROUND,
                 hidden as usize,
                 0,
             )
