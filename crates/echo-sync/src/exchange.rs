@@ -319,13 +319,14 @@ impl<R: RemoteStore> UpstreamWebDavExchange<R> {
         })
     }
 
-    /// 上传 / 合并，返回合并后的文档。最多重试 8 次并发冲突。
+    /// 返回合并后的文档和本轮是否写入了公开文件或日志。最多重试 8 次并发冲突。
     pub fn sync(
         &self,
         local: &SyncDocument,
         require_journal: bool,
         now_ms: i64,
-    ) -> Result<SyncDocument> {
+    ) -> Result<(SyncDocument, bool)> {
+        let mut uploaded = false;
         for _attempt in 0..8 {
             let state = self.read_state(require_journal)?;
 
@@ -355,6 +356,7 @@ impl<R: RemoteStore> UpstreamWebDavExchange<R> {
                     )? {
                         continue;
                     }
+                    uploaded = true;
                     let saved = self.store.read(JOURNAL_FILE, JOURNAL_LIMIT)?;
                     if saved.bytes.as_deref() != Some(reservation.as_slice()) {
                         continue;
@@ -381,6 +383,7 @@ impl<R: RemoteStore> UpstreamWebDavExchange<R> {
                 )? {
                     continue;
                 }
+                uploaded = true;
                 // 可能是别的设备留下的 proposal：回到循环开头，基于已提交状态再合并本机修改。
                 continue;
             }
@@ -394,7 +397,7 @@ impl<R: RemoteStore> UpstreamWebDavExchange<R> {
                 .is_some_and(|p| p.snapshot.same_values(&snapshot));
             if same_projection {
                 if state.journal.committed.as_ref() == Some(&merged) {
-                    return Ok(merged);
+                    return Ok((merged, uploaded));
                 }
                 let committed = encode_journal(Some(&merged), None)?;
                 if !self.store.write(
@@ -405,22 +408,12 @@ impl<R: RemoteStore> UpstreamWebDavExchange<R> {
                 )? {
                     continue;
                 }
-                return Ok(merged);
+                return Ok((merged, true));
             }
 
-            let updated_at = if snapshot
-                .values
-                .values()
-                .all(|v| v.get("updated_at").is_none())
-            {
-                // 只有设置 / 成就变化时也要一个递增的时间，否则外部设备看不到变化先后。
-                now_ms.clamp(0, MAX_WALL)
-            } else {
-                now_ms.clamp(0, MAX_WALL)
-            };
             let projection = PublicFile {
                 snapshot,
-                updated_at,
+                updated_at: now_ms.clamp(0, MAX_WALL),
             }
             .encode()?;
             // 自己编码的结果必须能通过解码校验。
@@ -440,6 +433,7 @@ impl<R: RemoteStore> UpstreamWebDavExchange<R> {
             )? {
                 continue;
             }
+            uploaded = true;
             let saved = self.store.read(JOURNAL_FILE, JOURNAL_LIMIT)?;
             if saved.bytes.as_deref() != Some(reservation.as_slice()) {
                 continue;
@@ -471,7 +465,7 @@ impl<R: RemoteStore> UpstreamWebDavExchange<R> {
                 condition_of(saved.etag.as_deref()),
                 JOURNAL_LIMIT,
             )? {
-                return Ok(merged);
+                return Ok((merged, true));
             }
         }
         Err(SyncError::new("WebDAV 文件同时被修改，请重试同步"))
@@ -736,7 +730,7 @@ mod tests {
         let ex = UpstreamWebDavExchange::new(&store);
 
         let mut da = doc_with("cfg|appearance.theme", json!({"v": "dark"}), &a, 100);
-        let merged = ex.sync(&da, false, 1000).unwrap();
+        let (merged, _) = ex.sync(&da, false, 1000).unwrap();
         assert_eq!(
             merged.visible()["cfg|appearance.theme"],
             json!({"v": "dark"})
@@ -752,14 +746,14 @@ mod tests {
             &b,
             200,
         );
-        let merged_b = ex.sync(&db, false, 2000).unwrap();
+        let (merged_b, _) = ex.sync(&db, false, 2000).unwrap();
         assert!(merged_b.visible().contains_key("cfg|appearance.theme"));
         assert!(merged_b.visible().contains_key("ach|keys_1m"));
         db.merge(&merged_b.visible_doc()).unwrap();
 
         // A 再拉取，拿到 B 的成就
         da.merge(&merged_b).unwrap();
-        let merged_a = ex.sync(&da, true, 3000).unwrap();
+        let (merged_a, _) = ex.sync(&da, true, 3000).unwrap();
         assert!(merged_a.visible().contains_key("ach|keys_1m"));
         assert_eq!(
             merged_a.visible()["cfg|appearance.theme"],
@@ -776,7 +770,8 @@ mod tests {
         ex.sync(&da, false, 1000).unwrap();
         let public_before = store.files.borrow()[PUBLIC_FILE].clone();
         let journal_before = store.files.borrow()[JOURNAL_FILE].clone();
-        let again = ex.sync(&da, true, 2000).unwrap();
+        let (again, uploaded) = ex.sync(&da, true, 2000).unwrap();
+        assert!(!uploaded);
         assert_eq!(again, da);
         assert_eq!(store.files.borrow()[PUBLIC_FILE], public_before);
         assert_eq!(store.files.borrow()[JOURNAL_FILE], journal_before);
@@ -804,7 +799,7 @@ mod tests {
             *bytes = edited;
             *etag = "\"999\"".into();
         }
-        let merged = ex.sync(&da, true, 6000).unwrap();
+        let (merged, _) = ex.sync(&da, true, 6000).unwrap();
         assert_eq!(
             merged.visible()["cfg|appearance.accent"],
             json!({"v": "mint"})
@@ -822,7 +817,7 @@ mod tests {
             *etag = "\"1000\"".into();
         }
         da.merge(&merged).unwrap();
-        let merged2 = ex.sync(&da, true, 8000).unwrap();
+        let (merged2, _) = ex.sync(&da, true, 8000).unwrap();
         assert!(!merged2.visible().contains_key("cfg|appearance.accent"));
     }
 
@@ -867,7 +862,7 @@ mod tests {
         let ex = UpstreamWebDavExchange::new(&store);
         let a = actor('a');
         let da = doc_with("cfg|appearance.theme", json!({"v": "dark"}), &a, 100);
-        let merged = ex.sync(&da, false, 1000).unwrap();
+        let (merged, _) = ex.sync(&da, false, 1000).unwrap();
         // 手工构造“日志已写 proposal、公开文件还没更新”的中断状态
         let snapshot = Snapshot::from_document(&merged).unwrap();
         let projection = PublicFile {
@@ -889,7 +884,8 @@ mod tests {
             *bytes = reservation;
             *etag = "\"77\"".into();
         }
-        let out = ex.sync(&da, true, 2000).unwrap();
+        let (out, uploaded) = ex.sync(&da, true, 2000).unwrap();
+        assert!(uploaded, "补交中断的日志也算写入");
         assert_eq!(out, merged);
         // 重启后公开文件写入成功，日志 finalized
         let public = PublicFile::decode(&store.files.borrow()[PUBLIC_FILE].0).unwrap();
@@ -905,7 +901,7 @@ mod tests {
         let ex = UpstreamWebDavExchange::new(&store);
         let a = actor('a');
         let da = doc_with("cfg|appearance.theme", json!({"v": "dark"}), &a, 100);
-        let merged = ex.sync(&da, false, 1000).unwrap();
+        let (merged, _) = ex.sync(&da, false, 1000).unwrap();
         let snapshot = Snapshot::from_document(&merged).unwrap();
         let projection = PublicFile {
             snapshot,

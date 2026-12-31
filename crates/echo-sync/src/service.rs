@@ -456,22 +456,18 @@ fn sync_with_store<R: RemoteStore + ?Sized>(
 
     let actor = state.profiles[&profile_id].actor.clone();
     let profile = &state.profiles[&profile_id];
-    let mut merged = profile.document.clone();
     let mut sequence = profile.sequence;
     let mut published = profile.published.clone();
 
     // 两种协议只在远端交换方式上有区别。应用、快照和提交基线共用一条路径。
-    let uploaded = match cfg.sync.provider {
-        SyncProvider::WebDav => {
-            let ex = UpstreamWebDavExchange::new(store);
-            merged.merge(&ex.sync(
-                &profile.document,
-                profile.upstream_established,
-                now * 1000,
-            )?)?;
-            true
-        }
+    let (merged, uploaded) = match cfg.sync.provider {
+        SyncProvider::WebDav => UpstreamWebDavExchange::new(store).sync(
+            &profile.document,
+            profile.upstream_established,
+            now * 1000,
+        )?,
         provider => {
+            let mut merged = profile.document.clone();
             let ex = SyncExchange::new(store);
             let slots = ex.read_all(provider != SyncProvider::WebDavCompat)?;
             for slot in slots.values() {
@@ -491,7 +487,7 @@ fn sync_with_store<R: RemoteStore + ?Sized>(
                 })?;
                 published = fingerprint;
             }
-            publish
+            (merged, publish)
         }
     };
     // 网络往返期间用户可能改了设置，不能用先前读取的配置覆盖新选择。
@@ -819,7 +815,7 @@ mod tests {
         )
         .unwrap();
         assert!(out_b.uploaded);
-        sync_with_store(
+        let pull = sync_with_store(
             &cfg_a_path,
             &db_a,
             &state_a,
@@ -828,6 +824,7 @@ mod tests {
             T2 + 3720,
         )
         .unwrap();
+        assert!(!pull.uploaded, "仅拉取另一台设备的数据时不应报告上传");
         let apps = Db::open_readonly(&db_a).unwrap().apps().unwrap();
         assert!(apps.iter().any(|a| a.exe_name == "Browser.exe"));
     }
