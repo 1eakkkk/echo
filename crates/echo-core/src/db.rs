@@ -429,6 +429,15 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// 只读取本机当天已统计的组合，不把其他设备的同步副本计入本机限额。
+    pub fn local_shortcuts(&self, day: &str) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT combo FROM shortcut_day WHERE day = ?1 AND count > 0")?;
+        let rows = stmt.query_map([day], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn app_icon(&self, id: AppId) -> Result<Option<Vec<u8>>> {
         Ok(self
             .conn

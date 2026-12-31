@@ -134,13 +134,27 @@ fn setup_shortcuts(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     ));
     let d = ui.global::<KeyboardData>();
     d.set_allowlist(ModelRc::from(names.clone()));
+    d.set_capture_all_shortcuts(ctx.config().record.shortcut_capture_all);
+
+    {
+        let (weak, ctx) = (ui.as_weak(), ctx.clone());
+        d.on_set_capture_all_shortcuts(move |enabled| {
+            let saved = ctx.update_record(|record| record.shortcut_capture_all = enabled);
+            if let Some(ui) = weak.upgrade() {
+                let data = ui.global::<KeyboardData>();
+                data.set_shortcut_save_failed(!saved);
+                data.set_capture_all_shortcuts(ctx.config().record.shortcut_capture_all);
+            }
+        });
+    }
+
     let ctx = ctx.clone();
     d.on_edit_shortcut(move |action, value| {
         let mut next = ctx.config().record.shortcuts.clone();
         match action.as_str() {
             "add" => {
                 let Some(combo) = Shortcut::parse(value.as_str()) else {
-                    return "组合无效，请输入 Ctrl、Alt 或 Win 加一个主键，如 Alt+S".into();
+                    return "请按下组合键，例如 Ctrl+S 或 Shift+Tab".into();
                 };
                 if next.contains(&combo.name) {
                     return "白名单已包含这个组合".into();
@@ -331,6 +345,7 @@ impl KeyboardState {
                         keys,
                         count: s.count.into(),
                         value: s.value,
+                        tip: s.tip.into(),
                     }
                 })
                 .collect(),
@@ -359,6 +374,42 @@ pub(super) fn data_changed() {
         state.tx.borrow_mut().take();
         state.busy.set(false);
     });
+}
+
+/// 只处理发送给 Echo 主窗口、且快捷键录入框正在聚焦的按键。
+/// WM_KEYDOWN 提供虚拟键码，可以区分小键盘，也不需要轮询其他应用的键盘状态。
+pub(crate) fn capture_shortcut(vk: u8) -> bool {
+    use echo_core::shortcuts::{MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN, format_combo};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
+    let Some(ui) = STATE.with(|slot| slot.borrow().as_ref()?.ui.upgrade()) else {
+        return false;
+    };
+    let data = ui.global::<KeyboardData>();
+    if !data.get_recording_shortcut() || ui.global::<Router>().get_current() != Page::Keyboard {
+        return false;
+    }
+    // SAFETY: 在接收消息的 UI 线程上读取对应的修饰键状态。
+    let down = |key: u16| unsafe { GetKeyState(i32::from(key)) < 0 };
+    let mut mods = 0;
+    if down(VK_CONTROL) {
+        mods |= MOD_CTRL;
+    }
+    if down(VK_MENU) {
+        mods |= MOD_ALT;
+    }
+    if down(VK_SHIFT) {
+        mods |= MOD_SHIFT;
+    }
+    if down(VK_LWIN) || down(VK_RWIN) {
+        mods |= MOD_WIN;
+    }
+    let Some(combo) = format_combo(mods, vk) else {
+        return false;
+    };
+    data.set_recorded_shortcut(combo.into());
+    true
 }
 
 /// 起后台线程：串行处理刷新请求（积压时只做最新的一次），结果交回界面线程。

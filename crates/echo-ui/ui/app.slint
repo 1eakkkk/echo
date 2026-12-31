@@ -186,6 +186,9 @@ export component AppWindow inherits Window {
     shortcuts := FocusScope {
         // capture：无论焦点在哪个控件上都先经过这里
         capture-key-pressed(event) => {
+            if (Router.current == Page.keyboard && KeyboardData.recording-shortcut) {
+                return reject;
+            }
             if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift && !event.modifiers.meta) {
                 if (event.text == "1") { Router.go(Page.home); return accept; }
                 if (event.text == "2") { Router.go(Page.screen); return accept; }

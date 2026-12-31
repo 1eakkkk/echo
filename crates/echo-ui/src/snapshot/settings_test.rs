@@ -48,6 +48,30 @@ fn preferences_and_first_sync() {
     data.invoke_set_accent(1);
     assert!(!theme.get_use_custom_accent());
 
+    assert!(!keyboard.get_capture_all_shortcuts());
+    keyboard.invoke_set_capture_all_shortcuts(true);
+    assert!(
+        Config::load(&dir.join("config.toml"))
+            .unwrap()
+            .record
+            .shortcut_capture_all
+    );
+    keyboard.invoke_set_capture_all_shortcuts(false);
+    assert!(
+        keyboard
+            .invoke_edit_shortcut("add".into(), "Ctrl+Numpad+".into())
+            .is_empty()
+    );
+    assert_eq!(
+        keyboard.get_allowlist().row_data(0).unwrap(),
+        "Ctrl+NumpadAdd"
+    );
+    assert!(
+        !keyboard
+            .invoke_edit_shortcut("add".into(), "Shift+A".into())
+            .is_empty()
+    );
+
     let sync = ui.global::<SyncData>();
     assert_eq!(sync.get_sync_cloud_options().row_count(), 5);
     assert_eq!(sync.get_sync_server_options().row_count(), 5);

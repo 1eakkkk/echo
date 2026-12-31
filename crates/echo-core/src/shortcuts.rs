@@ -1,4 +1,5 @@
-//! 只接受至少含一个 Ctrl、Alt 或 Win 的组合，避免把普通打字当作快捷键。
+//! 快捷键白名单与组合键解析：要求含 `Ctrl`、`Alt` 或 `Win` 之一；纯 `Shift` 仅放行非字符功能键
+//!（如 `Shift+Tab`、`Shift+Delete`、`Shift+Enter`、`Shift+F1–F24`），避免把普通打字或文本选区当作快捷键。
 use serde::{Deserialize, Deserializer};
 
 pub const MOD_CTRL: u8 = 1;
@@ -64,6 +65,7 @@ const NAMED_KEYS: &[(&str, u8)] = &[
     ("Backspace", 8),
     ("Tab", 9),
     ("Enter", 13),
+    ("Pause", 19),
     ("Esc", 27),
     ("Space", 32),
     ("PgUp", 33),
@@ -74,8 +76,24 @@ const NAMED_KEYS: &[(&str, u8)] = &[
     ("Up", 38),
     ("Right", 39),
     ("Down", 40),
+    ("PrtSc", 44),
     ("Insert", 45),
     ("Delete", 46),
+    ("Numpad0", 0x60),
+    ("Numpad1", 0x61),
+    ("Numpad2", 0x62),
+    ("Numpad3", 0x63),
+    ("Numpad4", 0x64),
+    ("Numpad5", 0x65),
+    ("Numpad6", 0x66),
+    ("Numpad7", 0x67),
+    ("Numpad8", 0x68),
+    ("Numpad9", 0x69),
+    ("Numpad*", 0x6a),
+    ("NumpadAdd", 0x6b),
+    ("Numpad-", 0x6d),
+    ("Numpad.", 0x6e),
+    ("Numpad/", 0x6f),
     (";", 0xba),
     ("=", 0xbb),
     (",", 0xbc),
@@ -89,6 +107,81 @@ const NAMED_KEYS: &[(&str, u8)] = &[
     ("'", 0xde),
 ];
 
+/// 手动输入白名单时的常见别名映射，最终统一规范化为 `NAMED_KEYS` 里的标准名。
+const KEY_ALIASES: &[(&str, &str)] = &[
+    ("BS", "Backspace"),
+    ("NumpadPlus", "NumpadAdd"),
+    ("Return", "Enter"),
+    ("Escape", "Esc"),
+    ("PageUp", "PgUp"),
+    ("PageDown", "PgDn"),
+    ("Del", "Delete"),
+    ("Ins", "Insert"),
+    ("PrintScreen", "PrtSc"),
+    ("PrtScr", "PrtSc"),
+    ("↑", "Up"),
+    ("↓", "Down"),
+    ("←", "Left"),
+    ("→", "Right"),
+];
+
+const MODIFIER_NAMES: [(&str, u8); 4] = [
+    ("Win", MOD_WIN),
+    ("Ctrl", MOD_CTRL),
+    ("Alt", MOD_ALT),
+    ("Shift", MOD_SHIFT),
+];
+
+/// 纯 `Shift`（不含 `Ctrl` / `Alt` / `Win`）时允许作为快捷键的主键：
+/// 仅限非字符功能键，排除字母、数字、标点、空格与方向/选区键。
+fn is_shift_only_key(vk: u8) -> bool {
+    matches!(
+        vk,
+        0x09 | 0x0D | 0x13 | 0x1B | 0x2C | 0x2D | 0x2E | 0x70..=0x87
+    )
+}
+
+fn valid_mods_for_vk(mods: u8, vk: u8) -> bool {
+    mods & (MOD_CTRL | MOD_ALT | MOD_WIN) != 0 || (mods == MOD_SHIFT && is_shift_only_key(vk))
+}
+
+/// 判断 `(mods, vk)` 是否可作为有效组合键统计（零分配，供 daemon 热路径调用）。
+///
+/// 含 `Ctrl` / `Alt` / `Win` 时接受所有已知非修饰主键；纯 `Shift` 仅接受非字符功能键。
+pub fn is_capturable(mods: u8, vk: u8) -> bool {
+    if !valid_mods_for_vk(mods, vk) {
+        return false;
+    }
+    matches!(vk, b'A'..=b'Z' | b'0'..=b'9' | 0x70..=0x87)
+        || NAMED_KEYS.iter().any(|&(_, code)| code == vk)
+}
+
+/// 将 `(mods, vk)` 格式化为规范组合名（如 `Win+Ctrl+Left`、`Shift+Tab`）。不合法时返回 `None`。
+pub fn format_combo(mods: u8, vk: u8) -> Option<String> {
+    if !valid_mods_for_vk(mods, vk) {
+        return None;
+    }
+    let mut name = String::with_capacity(20);
+    for (label, bit) in MODIFIER_NAMES {
+        if mods & bit != 0 {
+            name.push_str(label);
+            name.push('+');
+        }
+    }
+    match vk {
+        b'A'..=b'Z' | b'0'..=b'9' => name.push(vk as char),
+        0x70..=0x87 => {
+            use std::fmt::Write;
+            write!(name, "F{}", vk - 0x6f).ok()?;
+        }
+        _ => {
+            let &(label, _) = NAMED_KEYS.iter().find(|&&(_, code)| code == vk)?;
+            name.push_str(label);
+        }
+    }
+    Some(name)
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Shortcut {
     pub mods: u8,
@@ -99,16 +192,19 @@ pub struct Shortcut {
 impl Shortcut {
     /// 规范化大小写和修饰键顺序。只允许最后一项是主键。
     pub fn parse(s: &str) -> Option<Self> {
-        let (prefix, key) = s.rsplit_once('+')?;
-        let modifiers = [
-            ("Win", MOD_WIN),
-            ("Ctrl", MOD_CTRL),
-            ("Alt", MOD_ALT),
-            ("Shift", MOD_SHIFT),
-        ];
+        let text = s.trim();
+        let (prefix, key) = if let Some(prefix) = text.strip_suffix('+') {
+            let (prefix, key) = prefix.rsplit_once('+')?;
+            if !key.trim().eq_ignore_ascii_case("numpad") {
+                return None;
+            }
+            (prefix, "NumpadAdd")
+        } else {
+            text.rsplit_once('+')?
+        };
         let mut mods = 0;
         for m in prefix.split('+') {
-            let &(_, bit) = modifiers
+            let &(_, bit) = MODIFIER_NAMES
                 .iter()
                 .find(|(n, _)| n.eq_ignore_ascii_case(m.trim()))?;
             if mods & bit != 0 {
@@ -116,35 +212,30 @@ impl Shortcut {
             }
             mods |= bit;
         }
-        if mods & (MOD_CTRL | MOD_WIN | MOD_ALT) == 0 {
-            return None;
-        }
-        let mut name = String::new();
-        for (n, bit) in modifiers {
-            if mods & bit != 0 {
-                name.push_str(n);
-                name.push('+');
-            }
-        }
         let key = key.trim().to_ascii_uppercase();
         let vk = if let [b'A'..=b'Z' | b'0'..=b'9'] = key.as_bytes() {
-            name.push_str(&key);
             key.as_bytes()[0]
         } else if let Some(n) = key.strip_prefix('F') {
             let i = n.parse::<u8>().ok()?;
             if !(1..=24).contains(&i) || n.starts_with('0') {
                 return None;
             }
-            name.push_str(&key);
             0x6f + i
         } else {
-            let &(label, code) = NAMED_KEYS
+            let resolved = KEY_ALIASES
                 .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(&key))?;
-            name.push_str(label);
+                .find(|(alias, _)| alias.eq_ignore_ascii_case(&key))
+                .map_or(key.as_str(), |&(_, canonical)| canonical);
+            let &(_, code) = NAMED_KEYS
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(resolved))?;
             code
         };
-        Some(Self { mods, vk, name })
+        Some(Self {
+            mods,
+            vk,
+            name: format_combo(mods, vk)?,
+        })
     }
 }
 
@@ -164,6 +255,28 @@ pub(crate) fn deserialize_list<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<St
 mod tests {
     use super::*;
     use crate::config::Config;
+
+    #[test]
+    fn all_capturable_combos_roundtrip() {
+        for mods in 0..=15 {
+            for vk in 0..=255 {
+                let combo = format_combo(mods, vk);
+                assert_eq!(is_capturable(mods, vk), combo.is_some());
+                if let Some(name) = combo {
+                    let parsed = Shortcut::parse(&name).unwrap();
+                    assert_eq!((parsed.mods, parsed.vk, parsed.name), (mods, vk, name));
+                }
+            }
+        }
+        assert_eq!(
+            Shortcut::parse("Ctrl+Numpad+").unwrap().name,
+            "Ctrl+NumpadAdd"
+        );
+        assert_ne!(
+            Shortcut::parse("Ctrl+Numpad1").unwrap().vk,
+            Shortcut::parse("Ctrl+1").unwrap().vk
+        );
+    }
 
     #[test]
     fn shortcuts_preserve_defaults_and_canonicalize_user_lists() {
@@ -217,5 +330,51 @@ shortcuts=[" shift + CTRL + c ", "Ctrl+Shift+C", "a", "ctrl+win+LEFT", "alt+1"]"
         }
         assert_eq!(Shortcut::parse("Ctrl+/").unwrap().vk, 0xbf);
         assert_eq!(Shortcut::parse("ALT+f24").unwrap().vk, 0x87);
+        assert_eq!(Shortcut::parse("Ctrl+Del").unwrap().name, "Ctrl+Delete");
+        assert_eq!(Shortcut::parse("Alt+PageUp").unwrap().name, "Alt+PgUp");
+        assert_eq!(Shortcut::parse("Win+↑").unwrap().name, "Win+Up");
+        assert_eq!(Shortcut::parse("Alt+PrtSc").unwrap().vk, 0x2c);
+        assert_eq!(Shortcut::parse("Ctrl+Numpad0").unwrap().vk, 0x60);
+        assert_eq!(
+            Shortcut::parse("Ctrl+NumpadAdd").unwrap().name,
+            "Ctrl+NumpadAdd"
+        );
+        // 所有规范键名不能含 '+'，且经 format_combo 生成后都能无损解析回原键码
+        for &(name, vk) in NAMED_KEYS {
+            assert!(!name.contains('+'), "key name contains '+': {name}");
+            let formatted = format_combo(MOD_CTRL, vk).unwrap();
+            let parsed = Shortcut::parse(&formatted).unwrap();
+            assert_eq!(parsed.vk, vk, "{formatted}");
+            assert_eq!(parsed.name, formatted);
+        }
+        // 纯 Shift 仅放行非字符功能键
+        assert_eq!(Shortcut::parse("Shift+Tab").unwrap().name, "Shift+Tab");
+        assert_eq!(Shortcut::parse("Shift+Del").unwrap().name, "Shift+Delete");
+        assert_eq!(Shortcut::parse("Shift+F6").unwrap().name, "Shift+F6");
+        assert!(Shortcut::parse("Shift+Left").is_none());
+        assert!(Shortcut::parse("Shift+1").is_none());
+        assert!(Shortcut::parse("Shift+/").is_none());
+    }
+
+    #[test]
+    fn format_combo_filters_typing_and_formats_all_valid_chords() {
+        assert!(!is_capturable(0, b'A'));
+        assert!(!is_capturable(MOD_SHIFT, b'A'));
+        assert!(!is_capturable(MOD_SHIFT, 0x25)); // Shift+Left
+        assert_eq!(format_combo(MOD_SHIFT, b'A'), None);
+        assert!(is_capturable(MOD_SHIFT, 0x09)); // Shift+Tab
+        assert_eq!(format_combo(MOD_SHIFT, 0x09).as_deref(), Some("Shift+Tab"));
+        assert_eq!(format_combo(MOD_SHIFT, 0x75).as_deref(), Some("Shift+F6"));
+        assert_eq!(format_combo(MOD_CTRL, 0xFF), None);
+        assert!(is_capturable(MOD_CTRL | MOD_ALT, b'K'));
+        assert_eq!(
+            format_combo(MOD_CTRL | MOD_ALT, b'K').as_deref(),
+            Some("Ctrl+Alt+K")
+        );
+        assert_eq!(
+            format_combo(MOD_WIN | MOD_CTRL, 0x7B).as_deref(),
+            Some("Win+Ctrl+F12")
+        );
+        assert_eq!(format_combo(MOD_ALT, 0x2C).as_deref(), Some("Alt+PrtSc"));
     }
 }

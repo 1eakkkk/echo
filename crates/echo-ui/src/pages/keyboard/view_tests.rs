@@ -124,6 +124,11 @@ fn shortcuts_hours_and_mouse() {
         &summary(&[(0x41, 3)]),
     );
     assert_eq!(v.shortcuts[0].keys, vec!["Ctrl", "C"]);
+    assert_eq!(v.shortcuts[0].tip, "Ctrl+C · 10 次 · 占全部快捷键 66.7%");
+    assert_eq!(
+        v.shortcuts[1].tip,
+        "Ctrl+Shift+T · 5 次 · 占全部快捷键 33.3%"
+    );
     assert_eq!(v.shortcuts[1].keys, vec!["Ctrl", "Shift", "T"]);
     assert!((v.shortcuts[1].value - 0.5).abs() < 1e-6);
     assert_eq!(v.hours.len(), 24);

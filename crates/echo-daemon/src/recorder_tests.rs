@@ -443,3 +443,116 @@ fn shortcut_reload_keeps_live_and_pending_counts_under_original_names() {
     r.prepare_flush(106, 106);
     assert_eq!(r.pending().shortcuts, live);
 }
+
+#[test]
+fn shortcut_capture_all_records_unlisted_chords_and_skips_plain_shift() {
+    use echo_core::shortcuts::{MOD_ALT, MOD_CTRL, MOD_SHIFT};
+    let mut r = rec();
+    r.set_foreground(Some(1), 100);
+    r.set_shortcuts(&[]);
+    r.set_shortcut_capture_all(true);
+    r.add_key(b'K', MOD_CTRL | MOD_ALT, 101, &TZ);
+    r.add_key(b'K', MOD_CTRL | MOD_ALT, 102, &TZ);
+    // 纯 Shift + 非字符功能键放行；纯 Shift+A 属于普通打字，绝不计入快捷键
+    r.add_key(0x09, MOD_SHIFT, 103, &TZ);
+    r.add_key(b'A', MOD_SHIFT, 104, &TZ);
+    // 未知键码也不计入
+    r.add_key(0xFF, MOD_CTRL, 105, &TZ);
+    let mut live = r.live_delta(106).shortcuts;
+    live.sort_by(|a, b| a.combo.cmp(&b.combo));
+    assert_eq!(live.len(), 2);
+    assert_eq!(live[0].combo, "Ctrl+Alt+K");
+    assert_eq!(live[0].count, 2);
+    assert_eq!(live[1].combo, "Shift+Tab");
+    assert_eq!(live[1].count, 1);
+
+    // 切回白名单模式时，已采集的增量必须保留
+    r.set_shortcut_capture_all(false);
+    r.add_key(b'K', MOD_CTRL | MOD_ALT, 107, &TZ);
+    r.prepare_flush(108, 108);
+    let mut pending = r.pending().shortcuts.clone();
+    pending.sort_by(|a, b| a.combo.cmp(&b.combo));
+    assert_eq!(pending, live);
+}
+
+#[test]
+fn shortcut_capture_all_enforces_daily_cap_across_flushes() {
+    use echo_core::shortcuts::{MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN};
+    let mut r = rec();
+    r.set_foreground(Some(1), 100);
+    r.set_shortcut_capture_all(true);
+
+    // 构造 256 个不同组合，并在中途落盘一次，验证清空缓冲后仍受单日上限约束
+    let mod_sets = [
+        MOD_CTRL,
+        MOD_ALT,
+        MOD_WIN,
+        MOD_CTRL | MOD_SHIFT,
+        MOD_CTRL | MOD_ALT,
+        MOD_ALT | MOD_SHIFT,
+        MOD_WIN | MOD_SHIFT,
+        MOD_WIN | MOD_CTRL,
+        MOD_CTRL | MOD_ALT | MOD_SHIFT,
+        MOD_WIN | MOD_ALT,
+    ];
+    let mut total = 0usize;
+    let mut t = 101;
+    'outer: for &mods in &mod_sets {
+        for vk in b'A'..=b'Z' {
+            r.add_key(vk, mods, t, &TZ);
+            t += 1;
+            total += 1;
+            if total == 128 {
+                r.prepare_flush(t, t);
+                r.clear_pending();
+            }
+            if total == 256 {
+                break 'outer;
+            }
+        }
+    }
+    r.prepare_flush(t, t);
+    assert_eq!(r.pending().shortcuts.len(), 128);
+    r.clear_pending();
+
+    // 第 257 个新组合被忽略，但当天已记录过的组合仍可继续累加
+    r.add_key(b'0', MOD_CTRL | MOD_ALT | MOD_WIN, t + 1, &TZ);
+    r.add_key(b'A', MOD_CTRL, t + 2, &TZ);
+    r.prepare_flush(t + 3, t + 3);
+    assert_eq!(r.pending().shortcuts.len(), 1);
+    assert_eq!(r.pending().shortcuts[0].combo, "Ctrl+A");
+    assert_eq!(r.pending().shortcuts[0].count, 1);
+    r.clear_pending();
+
+    // 跨到下一天后上限重置，新组合可以重新记录
+    let next_day = 86_400 + 100;
+    r.add_key(b'0', MOD_CTRL | MOD_ALT | MOD_WIN, next_day, &TZ);
+    r.prepare_flush(next_day + 1, next_day + 1);
+    assert_eq!(r.pending().shortcuts.len(), 1);
+    assert_eq!(r.pending().shortcuts[0].combo, "Win+Ctrl+Alt+0");
+}
+
+#[test]
+fn shortcut_limit_survives_restart_without_replaying_counts() {
+    use echo_core::shortcuts::{MOD_CTRL, MOD_WIN, format_combo};
+    let mut r = rec();
+    r.set_foreground(Some(1), 100);
+    r.set_shortcut_capture_all(true);
+    let names = (1..=15)
+        .flat_map(|mods| (0..=255).filter_map(move |vk| format_combo(mods, vk)))
+        .take(256)
+        .collect::<Vec<_>>();
+    assert_eq!(names.len(), 256);
+    r.restore_shortcuts(&names, 101, &TZ);
+    r.add_key(
+        b'Z',
+        MOD_CTRL | MOD_WIN | echo_core::shortcuts::MOD_ALT,
+        102,
+        &TZ,
+    );
+    r.add_key(b'A', MOD_CTRL, 103, &TZ);
+    let seen = r.live_delta(104).shortcuts;
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].combo, "Ctrl+A");
+    assert_eq!(seen[0].count, 1);
+}

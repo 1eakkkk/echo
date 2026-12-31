@@ -52,6 +52,7 @@ pub struct ShortcutView {
     pub count: String,
     /// 相对第一名（0–1）
     pub value: f32,
+    pub tip: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -225,19 +226,33 @@ pub fn build(
     };
 
     let top_shortcut = s.shortcuts.first().map_or(0, |x| x.1).max(1);
+    let shortcut_total: i64 = s
+        .shortcuts
+        .iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(_, n)| *n)
+        .sum();
     let shortcuts = s
         .shortcuts
         .iter()
         .filter(|(_, n)| *n > 0)
-        .map(|(combo, n)| ShortcutView {
-            // 较长的组合用单个键帽，避免窄卡片内挤压次数和横条。
-            keys: if combo.len() > 12 || combo.matches('+').count() > 2 {
-                vec![combo.clone()]
-            } else {
-                combo.split('+').map(str::to_string).collect()
-            },
-            count: convert::format_count(*n),
-            value: (*n as f64 / top_shortcut as f64) as f32,
+        .map(|(combo, n)| {
+            let share = *n as f64 / shortcut_total as f64;
+            ShortcutView {
+                // 较长的组合用单个键帽，避免窄卡片内挤压次数和横条。
+                keys: if combo.len() > 12 || combo.matches('+').count() > 2 {
+                    vec![combo.clone()]
+                } else {
+                    combo.split('+').map(str::to_string).collect()
+                },
+                count: convert::format_count(*n),
+                value: (*n as f64 / top_shortcut as f64) as f32,
+                tip: format!(
+                    "{combo} · {} 次 · 占全部快捷键 {}",
+                    convert::format_count(*n),
+                    percent(share)
+                ),
+            }
         })
         .collect();
 

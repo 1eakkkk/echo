@@ -250,6 +250,14 @@ impl Daemon {
             self.sync_worker
                 .configure(self.hwnd, &self.config_path, &next.sync);
         }
+        let reload_shortcuts = self.config.record.shortcut_capture_all
+            != next.record.shortcut_capture_all
+            || self.config.day_start() != next.day_start()
+            || self.config.record.utc_offset_minutes != next.record.utc_offset_minutes;
+        if self.config.record.shortcut_capture_all != next.record.shortcut_capture_all {
+            self.rec
+                .set_shortcut_capture_all(next.record.shortcut_capture_all);
+        }
         self.config = next;
         let fixed = self.config.record.time_zone().fixed;
         if fixed != self.tz.fixed {
@@ -265,6 +273,9 @@ impl Daemon {
             self.input.reset();
         }
         self.rec.set_day_start(self.config.day_start());
+        if reload_shortcuts {
+            self.restore_shortcut_limit(now_unix());
+        }
         self.scheduler.on_config(&self.config);
         self.sync_foreground();
         self.refresh_tray(now_unix());
@@ -288,6 +299,7 @@ impl Daemon {
     pub fn on_time_change(&mut self) {
         self.tz.system.reload();
         self.rec.invalidate_time();
+        self.restore_shortcut_limit(now_unix());
     }
 
     // ------------------------------------------------------------ 托盘

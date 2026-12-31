@@ -540,6 +540,8 @@ pub struct Record {
     /// 完整快捷键白名单。缺省沿用默认组合，显式空列表表示不统计快捷键。
     #[serde(deserialize_with = "crate::shortcuts::deserialize_list")]
     pub shortcuts: Vec<String>,
+    /// 开启后统计 Ctrl / Alt / Win 组合和部分 Shift 功能键，默认仍用白名单。
+    pub shortcut_capture_all: bool,
     /// 两份名单独立保存。白名单为空时不记录任何应用。
     pub allowlist_enabled: bool,
     pub allowed_apps: Vec<String>,
@@ -554,6 +556,7 @@ impl Default for Record {
             utc_offset_minutes: None,
             excluded_apps: Vec::new(),
             shortcuts: crate::shortcuts::defaults(),
+            shortcut_capture_all: false,
             allowlist_enabled: false,
             allowed_apps: Vec::new(),
         }

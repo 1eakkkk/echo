@@ -90,6 +90,7 @@ impl Daemon {
         rec.set_shortcuts(&config.record.shortcuts);
         let mut sync_worker = SyncWorker::new(db_path);
         sync_worker.configure(hwnd, &config_path, &config.sync);
+        rec.set_shortcut_capture_all(config.record.shortcut_capture_all);
         Daemon {
             hwnd,
             own_pid: std::process::id(),
@@ -127,8 +128,20 @@ impl Daemon {
         }
     }
 
+    pub fn restore_shortcut_limit(&mut self, now: i64) {
+        if !self.config.record.shortcut_capture_all {
+            return;
+        }
+        let day = daytime::logical_day(now, self.config.day_start(), &self.tz);
+        match self.db.local_shortcuts(&daytime::day_key(day)) {
+            Ok(names) => self.rec.restore_shortcuts(&names, now, &self.tz),
+            Err(e) => echo_core::log_warn!("读取今日快捷键失败：{e}"),
+        }
+    }
+
     pub fn start(&mut self) {
         let now = now_unix();
+        self.restore_shortcut_limit(now);
         self.sync_app_filter();
         let hwnd = self.hwnd;
         if !input::register(hwnd) {
