@@ -5,9 +5,19 @@
 //! - `--quit`：通过命名管道让正在运行的实例落盘并退出（最多等 5 秒），然后自己退出；
 //! - `--replace`：先让正在运行的实例退出，再由本进程接管（用于以管理员身份重启）。
 //!
-//! 单线程：一个隐藏的普通顶层窗口（不用 HWND_MESSAGE，否则收不到 WM_POWERBROADCAST、TaskbarCreated 等广播）
+//! 采集使用单线程消息循环。一个隐藏的普通顶层窗口（不用 HWND_MESSAGE，否则收不到 WM_POWERBROADCAST、TaskbarCreated 等广播）
 //! + `MsgWaitForMultipleObjectsEx` 同时等窗口消息和命名管道事件。
 #![windows_subsystem = "windows"]
+
+// 隐藏窗口的私有消息统一分配，避免不同模块复用同一个编号。
+mod messages {
+    use windows_sys::Win32::UI::WindowsAndMessaging::WM_APP;
+
+    pub const FOREGROUND: u32 = WM_APP + 1;
+    pub const TRAY: u32 = WM_APP + 2;
+    pub const SYNC_RELOAD: u32 = WM_APP + 3;
+    pub const LL_KEY: u32 = WM_APP + 4;
+}
 
 mod app;
 mod appinfo;
@@ -19,6 +29,7 @@ mod foreground;
 mod gamepad;
 mod idle;
 mod input;
+mod keyhook;
 mod keys;
 mod maintenance;
 mod pipe;
@@ -27,6 +38,7 @@ mod recorder;
 mod rituals;
 mod scheduler;
 mod security;
+mod sync;
 mod toast;
 mod tray;
 mod tz;
@@ -157,7 +169,7 @@ fn run() -> i32 {
         echo_core::log_error!("创建窗口失败");
         return 1;
     };
-    DAEMON.with(|c| *c.borrow_mut() = Some(Daemon::new(hwnd, db, config, config_path)));
+    DAEMON.with(|c| *c.borrow_mut() = Some(Daemon::new(hwnd, db, config, config_path, db_path)));
     with_daemon(|d| d.start());
 
     let handles = with_daemon(|d| d.pipe.as_ref().map(|p| p.handles()).unwrap_or_default())
@@ -243,7 +255,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 input.on_wm_input(lp, rec, tz, i64::from(d.config.record.idle_secs()));
             });
         }
-        foreground::WM_APP_FOREGROUND => {
+        messages::LL_KEY => {
+            let ev = keyhook::decode_ll_key(wp, lp);
+            with_daemon(|d| {
+                let Daemon { input, rec, tz, .. } = d;
+                input.on_ll_key(ev, rec, tz, i64::from(d.config.record.idle_secs()));
+            });
+            return 0;
+        }
+        messages::FOREGROUND => {
             with_daemon(Daemon::sync_foreground);
             return 0;
         }
@@ -259,7 +279,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_DEVICECHANGE => {
             with_daemon(|d| d.probe_gamepad());
         }
-        tray::WM_APP_TRAY => {
+        messages::TRAY => {
             on_tray(hwnd, wp, lp);
             return 0;
         }
@@ -303,6 +323,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     d.on_time_change();
                 }
             });
+        }
+        messages::SYNC_RELOAD => {
+            // 多端同步合并后改写了 config.toml：重新读取设置。
+            with_daemon(|d| d.reload_config());
+            return 0;
         }
         _ => {
             if msg != 0 && msg == TASKBAR_CREATED.with(|c| c.get()) {

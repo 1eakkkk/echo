@@ -22,7 +22,9 @@ use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferTyp
 use slint::platform::{EventLoopProxy, Platform, WindowAdapter, WindowEvent};
 use slint::{ComponentHandle, EventLoopError, LogicalSize};
 
-use crate::{AchievementData, AppWindow, DeveloperData, Page, Router, SettingsData, Theme};
+use crate::{
+    AchievementData, AppWindow, DeveloperData, Page, Router, SettingsData, SyncData, Theme,
+};
 
 pub const FLAG: &str = "--snapshot";
 
@@ -53,7 +55,8 @@ impl EventLoopProxy for Proxy {
 
 struct SnapPlatform {
     window: Rc<MinimalSoftwareWindow>,
-    start: Instant,
+    // 帧间断言使用手动时钟，避免编译或并发测试占用的墙钟时间跳过动画。
+    start: Option<Instant>,
     queue: Arc<Mutex<VecDeque<Job>>>,
 }
 
@@ -72,7 +75,8 @@ impl Platform for SnapPlatform {
         Ok(self.window.clone())
     }
     fn duration_since_start(&self) -> Duration {
-        self.start.elapsed() + Duration::from_millis(CLOCK_OFFSET_MS.load(Ordering::Relaxed))
+        self.start.map_or(Duration::ZERO, |t| t.elapsed())
+            + Duration::from_millis(CLOCK_OFFSET_MS.load(Ordering::Relaxed))
     }
     fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {
         Some(Box::new(Proxy(self.queue.clone())))
@@ -155,9 +159,17 @@ fn page_of(name: &str) -> Option<Page> {
         "keyboard" => Page::Keyboard,
         "gamepad" => Page::Gamepad,
         "notifications" => Page::Notifications,
-        "settings" | "settings-record" | "settings-privacy" | "settings-about" | "developer" => {
-            Page::Settings
-        }
+        "settings"
+        | "settings-record"
+        | "settings-sync"
+        | "settings-sync-edit"
+        | "settings-sync-quark"
+        | "settings-sync-snapshots"
+        | "settings-sync-provider-picker"
+        | "settings-sync-browser-login"
+        | "settings-privacy"
+        | "settings-about"
+        | "developer" => Page::Settings,
         "achievements" => Page::Achievements,
         "report" => Page::Report,
         _ => return None,
@@ -190,7 +202,7 @@ fn run(a: &Args) -> Result<(), String> {
     let queue = Arc::new(Mutex::new(VecDeque::new()));
     slint::platform::set_platform(Box::new(SnapPlatform {
         window: window.clone(),
-        start: Instant::now(),
+        start: Some(Instant::now()),
         queue: queue.clone(),
     }))
     .map_err(|e| e.to_string())?;
@@ -203,6 +215,7 @@ fn run(a: &Args) -> Result<(), String> {
     let theme = ui.global::<Theme>();
     theme.set_dark(a.dark);
     if let Some(acc) = a.accent {
+        theme.set_use_custom_accent(false);
         theme.set_accent_preset(acc.index() as i32);
     }
     {
@@ -248,12 +261,18 @@ fn run(a: &Args) -> Result<(), String> {
             ui.global::<SettingsData>()
                 .set_section(match name.as_str() {
                     "settings-record" => 1,
-                    "settings-privacy" => 2,
-                    "settings-about" => 3,
+                    "settings-sync"
+                    | "settings-sync-edit"
+                    | "settings-sync-quark"
+                    | "settings-sync-snapshots"
+                    | "settings-sync-provider-picker"
+                    | "settings-sync-browser-login" => 2,
+                    "settings-privacy" => 3,
+                    "settings-about" => 4,
                     "developer" => {
                         let dev = ui.global::<DeveloperData>();
                         dev.set_enabled(true);
-                        4
+                        5
                     }
                     _ => 0,
                 });
@@ -264,6 +283,28 @@ fn run(a: &Args) -> Result<(), String> {
             ui.global::<Router>().invoke_go(page);
         }
         pump(900);
+        match name.as_str() {
+            "settings-sync-edit" => {
+                ui.global::<SyncData>().invoke_sync_configure_provider(0);
+            }
+            "settings-sync-quark" => {
+                ui.global::<SyncData>().invoke_sync_configure_provider(3);
+            }
+            "settings-sync-snapshots" => {
+                ui.global::<SyncData>().invoke_sync_open_snapshots();
+            }
+            "settings-sync-browser-login" => {
+                ui.global::<SyncData>().invoke_sync_configure_provider(3);
+                let d = ui.global::<SyncData>();
+                d.set_sync_login_busy(true);
+                d.set_sync_login_text("已打开默认浏览器，请在浏览器中确认夸克授权…".into());
+            }
+            "settings-sync-provider-picker" => {
+                ui.global::<SyncData>().invoke_sync_open_provider_picker();
+            }
+            _ => {}
+        }
+        pump(350);
         let shot = ui.window().take_snapshot().map_err(|e| e.to_string())?;
         let path = a.out.join(format!("{name}.png"));
         crate::pages::report::png_out::write_rgb(
@@ -280,6 +321,42 @@ fn run(a: &Args) -> Result<(), String> {
 
 #[cfg(test)]
 mod import_test;
+#[cfg(test)]
+mod settings_test;
+
+/// Slint 平台、数据目录和 IPC 名称按测试进程隔离。
+#[cfg(test)]
+fn isolated_test(name: &str) -> Option<std::path::PathBuf> {
+    if std::env::var("ECHO_SNAPSHOT_CHILD").as_deref() != Ok(name) {
+        let dir = std::env::temp_dir().join(format!(
+            "echo-ui-test-{}-{}",
+            std::process::id(),
+            time::OffsetDateTime::now_utc().unix_timestamp_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env("ECHO_SNAPSHOT_CHILD", name)
+            .env("ECHO_NO_DAEMON", "1")
+            .env("ECHO_DATA_DIR", &dir)
+            .args(["--exact", name, "--nocapture"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::remove_dir_all(dir).unwrap();
+        return None;
+    }
+    let dir = echo_core::paths::data_dir().unwrap();
+    assert!(
+        dir.starts_with(std::env::temp_dir())
+            && dir
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("echo-ui-test-")
+    );
+    assert!(!dir.join("echo.db").exists());
+    Some(dir)
+}
 
 #[cfg(test)]
 mod tests {
@@ -292,7 +369,7 @@ mod tests {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         slint::platform::set_platform(Box::new(SnapPlatform {
             window: window.clone(),
-            start: Instant::now(),
+            start: None,
             queue: Arc::default(),
         }))
         .unwrap();
@@ -357,8 +434,8 @@ mod tests {
             .on_set_theme(move |i| selected.set(i));
         click(740., 200.);
         assert_eq!(chosen.get(), 1);
-        click(150., 312.);
-        assert_eq!(ui.global::<SettingsData>().get_section(), 4);
+        click(150., 356.);
+        assert_eq!(ui.global::<SettingsData>().get_section(), 5);
         let dev = ui.global::<DeveloperData>();
         assert!(!dev.get_enabled());
         click(1148., 140.);

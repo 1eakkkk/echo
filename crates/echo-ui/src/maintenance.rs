@@ -65,6 +65,9 @@ pub fn run<T>(
     pipe: &str,
     operation: impl FnOnce() -> Result<T, String>,
 ) -> Result<(T, Option<String>), String> {
+    // 避免同步任务在清库或导入过程中写回旧副本。先等同步结束，再暂停采集。
+    let _sync =
+        echo_sync::store::acquire_lock(Duration::from_secs(5)).map_err(|e| e.to_string())?;
     run_locked(pipe, operation, MAINTENANCE_MUTEX, DAEMON_MUTEX)
 }
 

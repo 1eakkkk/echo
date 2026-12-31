@@ -1,6 +1,6 @@
-//! 按键的纯逻辑：虚拟键码规范化、256 位按下状态、白名单快捷键。
+//! 按键的纯逻辑：虚拟键码规范化、256 位按下状态、组合键修饰状态。
 //!
-//! 隐私红线：这里只判断「是否是一次新的按下」和「是否命中白名单组合」，不保存任何顺序。
+//! 隐私红线：这里只判断「是否是一次新的按下」和「当前有哪些修饰键」，不保存任何顺序。
 
 use echo_core::shortcuts::{MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN};
 const VK_SHIFT: u16 = 0x10;
@@ -30,7 +30,7 @@ pub fn normalize_vk(vkey: u16, make: u16, flags: u16) -> Option<u8> {
         VK_SHIFT if e0 => return None,
         VK_SHIFT if make == SCAN_RSHIFT => VK_RSHIFT,
         VK_SHIFT => VK_LSHIFT,
-        VK_CONTROL if flags & RI_KEY_E1 != 0 => return None,
+        VK_CONTROL | 0xA2 if flags & RI_KEY_E1 != 0 => return None,
         VK_CONTROL if e0 => VK_RCONTROL,
         VK_CONTROL => VK_LCONTROL,
         VK_MENU if e0 => VK_RMENU,
@@ -121,6 +121,7 @@ mod tests {
         assert_eq!(normalize_vk(0x11, 0x1D, 0), Some(VK_LCONTROL));
         assert_eq!(normalize_vk(0x11, 0x1D, RI_KEY_E0), Some(VK_RCONTROL));
         assert_eq!(normalize_vk(0x11, 0x1D, RI_KEY_E1), None);
+        assert_eq!(normalize_vk(0xA2, 0x1D, RI_KEY_E1), None);
         assert_eq!(normalize_vk(0x12, 0x38, RI_KEY_E0), Some(VK_RMENU));
         assert_eq!(normalize_vk(0x41, 0x1E, 0), Some(0x41));
         assert_eq!(normalize_vk(0xFF, 0, 0), None);

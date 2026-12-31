@@ -1,7 +1,9 @@
-//! 键鼠计数的内存累加：分钟 × 应用、小时 × 键码、逻辑日 × 白名单快捷键。
+//! 键鼠计数的内存累加：分钟 × 应用、小时 × 键码、逻辑日 × 快捷键。
 //!
-//! 热路径（WM_INPUT）只做数组加法；跨分钟 / 小时 / 天时才把旧桶推进待落盘的 [`FlushBatch`]
+//! 普通按键使用数组计数，组合键在内存里按天合计。跨分钟 / 小时 / 天时才把旧桶推进待落盘的 [`FlushBatch`]
 //! （它的 Vec 预留了容量，落盘后 `clear()` 保留容量，平时不分配）。
+
+use std::collections::HashMap;
 
 use echo_core::daytime::{self, DayStart, TimeZone};
 use echo_core::ipc::LiveDelta;
@@ -10,7 +12,10 @@ use echo_core::model::{
     InputCounts, InputMinute, KeyHourCount, ShortcutCount,
 };
 
-use echo_core::shortcuts::Shortcut;
+use echo_core::shortcuts::{Shortcut, format_combo, is_capturable};
+
+/// 全组合键模式下单日最多追踪的独立组合数，防止异常输入导致内存和数据库膨胀。
+const MAX_CAPTURED_COMBOS: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Button {
@@ -42,6 +47,9 @@ pub struct Counts {
     keys: [u32; 256],
     hour: (i64, i64),
     shortcuts: Vec<(Shortcut, u32)>,
+    capture_all: bool,
+    /// 落盘只清零计数，不删键。换日才清表，单个逻辑日最多接受 256 种组合。
+    captured_shortcuts: HashMap<(u8, u8), u32>,
     day: (i64, i64),
     day_key: String,
     day_start: DayStart,
@@ -60,6 +68,8 @@ impl Counts {
             keys: [0; 256],
             hour: (0, 0),
             shortcuts: Vec::new(),
+            capture_all: false,
+            captured_shortcuts: HashMap::new(),
             day: (0, 0),
             day_key: String::new(),
             day_start,
@@ -81,6 +91,43 @@ impl Counts {
             .collect();
     }
 
+    /// 切换「全组合键 / 仅白名单」模式前，先把旧模式下的内存增量推进待落盘批次。
+    pub fn set_shortcut_capture_all(&mut self, out: &mut FlushBatch, enabled: bool) {
+        if self.capture_all != enabled {
+            self.roll_shortcuts(out);
+            self.capture_all = enabled;
+        }
+    }
+
+    fn ensure_day(&mut self, out: &mut FlushBatch, now: i64, tz: &dyn TimeZone) {
+        if !(self.day.0 <= now && now < self.day.1) {
+            self.roll_shortcuts(out);
+            self.captured_shortcuts.clear();
+            let d = daytime::logical_day(now, self.day_start, tz);
+            self.day = daytime::day_range(d, self.day_start, tz);
+            self.day_key = daytime::day_key(d);
+        }
+    }
+
+    /// 启动或更改记录规则时恢复今日已使用的名额，不重放已落盘的次数。
+    pub fn restore_shortcuts(
+        &mut self,
+        out: &mut FlushBatch,
+        names: &[String],
+        now: i64,
+        tz: &dyn TimeZone,
+    ) {
+        self.ensure_day(out, now, tz);
+        for combo in names.iter().filter_map(|name| Shortcut::parse(name)) {
+            if self.captured_shortcuts.len() >= MAX_CAPTURED_COMBOS {
+                break;
+            }
+            self.captured_shortcuts
+                .entry((combo.mods, combo.vk))
+                .or_default();
+        }
+    }
+
     pub fn add_key(
         &mut self,
         out: &mut FlushBatch,
@@ -97,18 +144,25 @@ impl Counts {
             self.hour = (s, s + 3600);
         }
         self.keys[vk as usize] += 1;
-        if mods != 0
-            && let Some(i) = self
-                .shortcuts
-                .iter()
-                .position(|(sc, _)| sc.mods == mods && sc.vk == vk)
-        {
-            if !(self.day.0 <= now && now < self.day.1) {
-                self.roll_shortcuts(out);
-                let d = daytime::logical_day(now, self.day_start, tz);
-                self.day = daytime::day_range(d, self.day_start, tz);
-                self.day_key = daytime::day_key(d);
+        if mods == 0 {
+            return;
+        }
+        if self.capture_all {
+            if !is_capturable(mods, vk) {
+                return;
             }
+            self.ensure_day(out, now, tz);
+            if let Some(count) = self.captured_shortcuts.get_mut(&(mods, vk)) {
+                *count += 1;
+            } else if self.captured_shortcuts.len() < MAX_CAPTURED_COMBOS {
+                self.captured_shortcuts.insert((mods, vk), 1);
+            }
+        } else if let Some(i) = self
+            .shortcuts
+            .iter()
+            .position(|(sc, _)| sc.mods == mods && sc.vk == vk)
+        {
+            self.ensure_day(out, now, tz);
             self.shortcuts[i].1 += 1;
         }
     }
@@ -257,16 +311,35 @@ impl Counts {
         }
     }
 
-    fn roll_shortcuts(&mut self, out: &mut FlushBatch) {
-        for (sc, c) in &mut self.shortcuts {
-            if *c > 0 {
-                out.shortcuts.push(ShortcutCount {
-                    day: self.day_key.clone(),
-                    combo: sc.name.clone(),
-                    count: *c as i64,
-                });
-                *c = 0;
+    fn append_shortcuts(&self, out: &mut Vec<ShortcutCount>) {
+        let mut push = |combo, count| {
+            out.push(ShortcutCount {
+                day: self.day_key.clone(),
+                combo,
+                count: i64::from(count),
+            })
+        };
+        for (shortcut, count) in &self.shortcuts {
+            if *count != 0 {
+                push(shortcut.name.clone(), *count);
             }
+        }
+        for (&(mods, vk), &count) in &self.captured_shortcuts {
+            if count != 0
+                && let Some(combo) = format_combo(mods, vk)
+            {
+                push(combo, count);
+            }
+        }
+    }
+
+    fn roll_shortcuts(&mut self, out: &mut FlushBatch) {
+        self.append_shortcuts(&mut out.shortcuts);
+        for (_, count) in &mut self.shortcuts {
+            *count = 0;
+        }
+        for count in self.captured_shortcuts.values_mut() {
+            *count = 0;
         }
     }
 
@@ -283,6 +356,7 @@ impl Counts {
     pub fn set_day_start(&mut self, out: &mut FlushBatch, ds: DayStart) {
         if ds != self.day_start {
             self.roll_shortcuts(out);
+            self.captured_shortcuts.clear();
             self.day = (0, 0);
             self.day_start = ds;
         }
@@ -293,6 +367,7 @@ impl Counts {
         self.roll_keys(out);
         self.roll_shortcuts(out);
         self.roll_gp_buttons(out);
+        self.captured_shortcuts.clear();
         self.hour = (0, 0);
         self.gp_hour = (0, 0);
         self.day = (0, 0);
@@ -306,6 +381,7 @@ impl Counts {
         for (_, count) in &mut self.shortcuts {
             *count = 0;
         }
+        self.captured_shortcuts.clear();
         self.gp_bucket = None;
         self.lstick_carry = 0.0;
         self.rstick_carry = 0.0;
@@ -354,13 +430,7 @@ impl Counts {
                 count: c as i64,
             });
         }
-        for (sc, c) in self.shortcuts.iter().filter(|(_, c)| *c > 0) {
-            d.shortcuts.push(ShortcutCount {
-                day: self.day_key.clone(),
-                combo: sc.name.clone(),
-                count: *c as i64,
-            });
-        }
+        self.append_shortcuts(&mut d.shortcuts);
         if let Some(b) = &self.gp_bucket {
             let mut counts = b.counts;
             counts.lstick_mm += (b.lstick_mm + self.lstick_carry).floor() as i64;

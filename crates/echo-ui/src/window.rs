@@ -393,6 +393,11 @@ unsafe extern "system" fn subclass_proc(
     // SAFETY: 窗口过程；各消息的 lparam 含义由系统保证
     unsafe {
         match msg {
+            WM_KEYDOWN | WM_SYSKEYDOWN
+                if crate::pages::keyboard::capture_shortcut(wparam as u8) =>
+            {
+                return 0;
+            }
             WM_NCCALCSIZE if wparam != 0 => return nc_calc_size(h, wparam, lparam),
             WM_NCHITTEST => return hit_test(h, wparam, lparam),
             WM_NCMOUSEMOVE => {

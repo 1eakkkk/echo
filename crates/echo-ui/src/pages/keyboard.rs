@@ -14,6 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc;
 
+use echo_core::config::KeyboardLayout;
 use echo_core::convert;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
@@ -60,6 +61,13 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
 
     let d = ui.global::<KeyboardData>();
     setup_shortcuts(ui, ctx);
+    d.set_layout_options(ModelRc::new(VecModel::from(
+        KeyboardLayout::ALL
+            .iter()
+            .map(|l| SharedString::from(l.label()))
+            .collect::<Vec<_>>(),
+    )));
+    d.set_layout_index(ctx.config().appearance.keyboard_layout.index() as i32);
     d.set_keys(ModelRc::from(state.keys.clone()));
     d.set_shortcuts(ModelRc::from(state.shortcuts.clone()));
     d.set_hours(ModelRc::from(state.hours.clone()));
@@ -68,6 +76,26 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         let weak = Rc::downgrade(&state);
         d.on_period_changed(move |_| {
             if let Some(state) = weak.upgrade() {
+                state.refresh(false);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&state);
+        d.on_layout_changed(move |i| {
+            if let Some(state) = weak.upgrade() {
+                let prev = state.layout();
+                let layout = KeyboardLayout::from_index(i.max(0) as usize);
+                if !state
+                    .ctx
+                    .update_config(|c| c.appearance.keyboard_layout = layout)
+                {
+                    if let Some(ui) = state.ui.upgrade() {
+                        ui.global::<KeyboardData>()
+                            .set_layout_index(prev.index() as i32);
+                    }
+                    return;
+                }
                 state.refresh(false);
             }
         });
@@ -106,13 +134,27 @@ fn setup_shortcuts(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     ));
     let d = ui.global::<KeyboardData>();
     d.set_allowlist(ModelRc::from(names.clone()));
+    d.set_capture_all_shortcuts(ctx.config().record.shortcut_capture_all);
+
+    {
+        let (weak, ctx) = (ui.as_weak(), ctx.clone());
+        d.on_set_capture_all_shortcuts(move |enabled| {
+            let saved = ctx.update_record(|record| record.shortcut_capture_all = enabled);
+            if let Some(ui) = weak.upgrade() {
+                let data = ui.global::<KeyboardData>();
+                data.set_shortcut_save_failed(!saved);
+                data.set_capture_all_shortcuts(ctx.config().record.shortcut_capture_all);
+            }
+        });
+    }
+
     let ctx = ctx.clone();
     d.on_edit_shortcut(move |action, value| {
         let mut next = ctx.config().record.shortcuts.clone();
         match action.as_str() {
             "add" => {
                 let Some(combo) = Shortcut::parse(value.as_str()) else {
-                    return "组合无效，请输入 Ctrl、Alt 或 Win 加一个主键，如 Alt+S".into();
+                    return "请按下组合键，例如 Ctrl+S 或 Shift+Tab".into();
                 };
                 if next.contains(&combo.name) {
                     return "白名单已包含这个组合".into();
@@ -182,6 +224,10 @@ impl KeyboardState {
         })
     }
 
+    fn layout(&self) -> KeyboardLayout {
+        self.ctx.config().appearance.keyboard_layout
+    }
+
     fn refresh(&self, periodic: bool) {
         if self.busy.get() {
             self.pending.set(true);
@@ -190,6 +236,7 @@ impl KeyboardState {
         let job = data::Job {
             anchor: self.anchor.get(),
             record: self.ctx.config().record.clone(),
+            layout: self.layout(),
             periodic,
             period: self.period(),
             day_start: self.ctx.config().day_start(),
@@ -213,8 +260,8 @@ impl KeyboardState {
         if ui.global::<Router>().get_current() != Page::Keyboard {
             return;
         }
-        if pending || out.period != self.period() {
-            // 查询期间用户又切换了期间：丢掉旧结果，按当前期间重查
+        if pending || out.period != self.period() || out.layout != self.layout() {
+            // 查询期间用户又切换了期间或配列：丢掉旧结果，按当前状态重查
             self.refresh(false);
             return;
         }
@@ -231,7 +278,12 @@ impl KeyboardState {
         d.set_range_label(v.range_label.into());
         d.set_total_keys(v.total_keys as f32);
         d.set_keys_line(v.keys_line.into());
+        d.set_board_width(v.board_width);
+        d.set_board_width_compact(v.board_width_compact);
+        d.set_board_height(v.board_height);
+        d.set_collapsible_numpad(v.collapsible_numpad);
         d.set_top_key(v.top_key.into());
+        d.set_unmapped_note(v.unmapped_note.into());
         d.set_peak_hour(v.peak_hour.into());
 
         let m = &v.mouse;
@@ -293,6 +345,7 @@ impl KeyboardState {
                         keys,
                         count: s.count.into(),
                         value: s.value,
+                        tip: s.tip.into(),
                     }
                 })
                 .collect(),
@@ -321,6 +374,42 @@ pub(super) fn data_changed() {
         state.tx.borrow_mut().take();
         state.busy.set(false);
     });
+}
+
+/// 只处理发送给 Echo 主窗口、且快捷键录入框正在聚焦的按键。
+/// WM_KEYDOWN 提供虚拟键码，可以区分小键盘，也不需要轮询其他应用的键盘状态。
+pub(crate) fn capture_shortcut(vk: u8) -> bool {
+    use echo_core::shortcuts::{MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN, format_combo};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
+    let Some(ui) = STATE.with(|slot| slot.borrow().as_ref()?.ui.upgrade()) else {
+        return false;
+    };
+    let data = ui.global::<KeyboardData>();
+    if !data.get_recording_shortcut() || ui.global::<Router>().get_current() != Page::Keyboard {
+        return false;
+    }
+    // SAFETY: 在接收消息的 UI 线程上读取对应的修饰键状态。
+    let down = |key: u16| unsafe { GetKeyState(i32::from(key)) < 0 };
+    let mut mods = 0;
+    if down(VK_CONTROL) {
+        mods |= MOD_CTRL;
+    }
+    if down(VK_MENU) {
+        mods |= MOD_ALT;
+    }
+    if down(VK_SHIFT) {
+        mods |= MOD_SHIFT;
+    }
+    if down(VK_LWIN) || down(VK_RWIN) {
+        mods |= MOD_WIN;
+    }
+    let Some(combo) = format_combo(mods, vk) else {
+        return false;
+    };
+    data.set_recorded_shortcut(combo.into());
+    true
 }
 
 /// 起后台线程：串行处理刷新请求（积压时只做最新的一次），结果交回界面线程。

@@ -14,6 +14,7 @@ export struct KeyboardShortcut {
     count: string,
     /// 相对第一名（0–1）
     value: float,
+    tip: string,
 }
 
 /// 一天中某个小时的敲击量。
@@ -69,6 +70,12 @@ export component ShortcutRow {
             horizontal-alignment: right;
             min-width: 52px;
         }
+    }
+
+    ta := TouchArea { }
+    Tooltip {
+        text: root.shortcut.tip;
+        active: ta.has-hover && root.shortcut.tip != "";
     }
 }
 

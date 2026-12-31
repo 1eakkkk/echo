@@ -1,0 +1,147 @@
+//! 真实设置回调及首次同步的集成回归。只在回环地址使用临时凭据。
+
+use super::*;
+use crate::KeyboardData;
+use echo_core::config::{Config, FontSize, KeyboardLayout, SyncProvider};
+use slint::Model;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+
+#[test]
+fn preferences_and_first_sync() {
+    let Some(dir) = isolated_test("snapshot::settings_test::preferences_and_first_sync") else {
+        return;
+    };
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    let queue = Arc::new(Mutex::new(VecDeque::new()));
+    slint::platform::set_platform(Box::new(SnapPlatform {
+        window: window.clone(),
+        start: Some(Instant::now()),
+        queue: queue.clone(),
+    }))
+    .unwrap();
+    crate::fonts::register();
+    let ctx = crate::app::AppCtx::load();
+    let ui = AppWindow::new().unwrap();
+    crate::pages::setup_all(&ui, &ctx);
+    window.set_size(LogicalSize::new(960., 640.));
+    ui.show().unwrap();
+    let data = ui.global::<SettingsData>();
+    let theme = ui.global::<Theme>();
+    let keyboard = ui.global::<KeyboardData>();
+    assert_eq!(keyboard.get_layout_options().row_count(), 8);
+    keyboard.invoke_layout_changed(KeyboardLayout::Compact65.index() as i32);
+    data.invoke_set_font_size(FontSize::ExtraLarge.index() as i32);
+    data.invoke_set_custom_accent("#40a784".into());
+    assert_eq!(theme.get_font_scale(), 1.2);
+    assert!(theme.get_use_custom_accent());
+    let saved = Config::load(&dir.join("config.toml")).unwrap();
+    assert_eq!(saved.appearance.keyboard_layout, KeyboardLayout::Compact65);
+    assert_eq!(saved.appearance.custom_accent.as_deref(), Some("#40A784"));
+    data.invoke_set_custom_accent("bogus".into());
+    assert!(!data.get_custom_accent_error().is_empty());
+    assert_eq!(*ctx.config(), saved);
+    data.invoke_filter_fonts("no_such_font_92054".into());
+    assert_eq!(data.get_font_options().row_count(), 0);
+    data.invoke_filter_fonts("".into());
+    assert!(data.get_font_options().row_count() > 0);
+    data.invoke_set_accent(1);
+    assert!(!theme.get_use_custom_accent());
+
+    assert!(!keyboard.get_capture_all_shortcuts());
+    keyboard.invoke_set_capture_all_shortcuts(true);
+    assert!(
+        Config::load(&dir.join("config.toml"))
+            .unwrap()
+            .record
+            .shortcut_capture_all
+    );
+    keyboard.invoke_set_capture_all_shortcuts(false);
+    assert!(
+        keyboard
+            .invoke_edit_shortcut("add".into(), "Ctrl+Numpad+".into())
+            .is_empty()
+    );
+    assert_eq!(
+        keyboard.get_allowlist().row_data(0).unwrap(),
+        "Ctrl+NumpadAdd"
+    );
+    assert!(
+        !keyboard
+            .invoke_edit_shortcut("add".into(), "Shift+A".into())
+            .is_empty()
+    );
+
+    let sync = ui.global::<SyncData>();
+    assert_eq!(sync.get_sync_cloud_options().row_count(), 5);
+    assert_eq!(sync.get_sync_server_options().row_count(), 5);
+    sync.invoke_sync_configure_provider(SyncProvider::WebDavCompat.index() as i32);
+    sync.invoke_sync_preview();
+    assert!(!sync.get_sync_preview_ok());
+    assert!(!sync.get_sync_preview_text().is_empty());
+
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/echo/", server.local_addr().unwrap());
+    let serving = std::thread::spawn(move || {
+        // 预览和保存复核各发一次只读请求。
+        for _ in 0..2 {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut input = BufReader::new(&stream);
+            let mut first = String::new();
+            input.read_line(&mut first).unwrap();
+            assert!(first.starts_with("PROPFIND /echo/ "), "{first}");
+            let mut size = 0;
+            for line in input.by_ref().lines() {
+                let header = line.unwrap().to_ascii_lowercase();
+                if header.is_empty() {
+                    break;
+                }
+                if let Some(n) = header.strip_prefix("content-length:") {
+                    size = n.trim().parse().unwrap();
+                }
+            }
+            input.read_exact(&mut vec![0; size]).unwrap();
+            let body = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/echo/</d:href></d:response></d:multistatus>"#;
+            write!(stream,"HTTP/1.1 207 Multi-Status\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let finish = || {
+        let start = Instant::now();
+        while sync.get_sync_busy() {
+            let jobs: Vec<Job> = queue.lock().unwrap().drain(..).collect();
+            for job in jobs {
+                job();
+            }
+            slint::platform::update_timers_and_animations();
+            assert!(start.elapsed() < Duration::from_secs(15));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    sync.set_sync_endpoint(endpoint.clone().into());
+    sync.set_sync_username("test".into());
+    sync.set_sync_password("temporary-test-only".into());
+    sync.invoke_sync_preview();
+    finish();
+    assert!(
+        sync.get_sync_preview_ok(),
+        "{}",
+        sync.get_sync_preview_text()
+    );
+    assert!(!echo_sync::store::credentials_path().unwrap().exists());
+    sync.invoke_sync_save();
+    finish();
+    assert!(sync.get_sync_enabled(), "{}", sync.get_sync_preview_text());
+    serving.join().unwrap();
+    let saved = Config::load(&dir.join("config.toml")).unwrap();
+    assert_eq!(saved.sync.endpoint, endpoint);
+    assert!(saved.sync.enabled && saved.sync.is_configured());
+    assert!(
+        echo_sync::store::load_credentials(&saved.sync)
+            .unwrap()
+            .is_some()
+    );
+    sync.invoke_sync_disable();
+    assert!(!Config::load(&dir.join("config.toml")).unwrap().sync.enabled);
+    ctx.pipe.finish();
+    ui.hide().unwrap();
+}

@@ -1,6 +1,6 @@
 //! Raw Input（`RIDEV_INPUTSINK`）：按键、点击、滚轮、鼠标移动距离。
 //!
-//! WM_INPUT 的处理必须很轻：栈上缓冲、不分配内存。隐私红线：只计数，不保存按键顺序或内容。
+//! 键盘与只读低级钩子按键位和事件时间配对，只计数，不保存按键顺序或内容。
 
 use echo_core::daytime::TimeZone;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
@@ -15,10 +15,12 @@ use windows_sys::Win32::UI::Input::{
     RegisterRawInputDevices,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CURSORINFO, GetCursorInfo, RI_KEY_BREAK, RI_MOUSE_HWHEEL, RI_MOUSE_WHEEL, WHEEL_DELTA,
+    CURSORINFO, GetCursorInfo, GetMessageTime, RI_KEY_BREAK, RI_MOUSE_HWHEEL, RI_MOUSE_WHEEL,
+    WHEEL_DELTA,
 };
 
 use crate::counts::Button;
+use crate::keyhook::LlKeyEvent;
 use crate::keys::{self, KeyState};
 use crate::recorder::Recorder;
 
@@ -28,6 +30,10 @@ const RI_MOUSE_MIDDLE_DOWN: u16 = 0x0010;
 /// 单次事件里光标跳得比这还远，认为是程序瞬移光标，不计距离
 const MAX_JUMP_PX: f64 = 1500.0;
 const MM_PER_INCH: f64 = 25.4;
+/// Raw Input 与低级键盘钩子配对去重的时间窗口（毫秒，基于物理事件捕获时间戳）。
+const KEY_DEDUP_WINDOW_MS: u32 = 150;
+/// 连续这么多条物理 Raw 按键期间钩子回调计数毫无变化，判定钩子已被系统静默移除。
+const STALE_HOOK_RAW_STREAK: u8 = 4;
 
 pub fn register(hwnd: HWND) -> bool {
     let dev = |usage| RAWINPUTDEVICE {
@@ -46,11 +52,119 @@ pub fn register(hwnd: HWND) -> bool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeySource {
+    Raw,
+    LowLevel,
+}
+
 #[derive(Default)]
-pub struct InputTracker {
+struct KeyStream {
     keys: KeyState,
     /// 被排除应用里按住的修饰键不参与后续应用的快捷键匹配。
     excluded_modifiers: KeyState,
+}
+
+impl KeyStream {
+    /// 更新单路按键状态；返回 `true` 表示这是一次新的物理按下（非抬起、非长按重复）。
+    fn update(&mut self, vk: u8, is_up: bool, recording_app: bool) -> bool {
+        if is_up {
+            self.release(vk);
+            return false;
+        }
+        if !self.keys.press(vk) {
+            return false; // 长按重复
+        }
+        if keys::is_modifier(vk) && !recording_app {
+            self.excluded_modifiers.press(vk);
+        }
+        true
+    }
+
+    fn release(&mut self, vk: u8) {
+        self.keys.release(vk);
+        self.excluded_modifiers.release(vk);
+    }
+
+    fn modifiers(&self) -> u8 {
+        self.keys.modifiers()
+    }
+
+    fn excluded_down(&self) -> bool {
+        self.excluded_modifiers.any_down()
+    }
+
+    fn clear(&mut self) {
+        self.keys.clear();
+        self.excluded_modifiers.clear();
+    }
+
+    fn reconcile(&mut self) {
+        if !self.keys.any_down() {
+            return;
+        }
+        for vk in 1..=254u8 {
+            if self.keys.is_down(vk) && unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 == 0
+            {
+                self.release(vk);
+            }
+        }
+    }
+}
+
+fn within_dedup_window(a: u32, b: u32) -> bool {
+    a.wrapping_sub(b) <= KEY_DEDUP_WINDOW_MS || b.wrapping_sub(a) <= KEY_DEDUP_WINDOW_MS
+}
+
+/// 每个键仅保留一份尚未配对的来源、次数和最近时间，不保存输入序列。
+#[derive(Clone, Copy)]
+struct Unmatched {
+    source: KeySource,
+    count: u8,
+    time_ms: u32,
+}
+
+struct KeyDedup([Option<Unmatched>; 256]);
+
+impl Default for KeyDedup {
+    fn default() -> Self {
+        Self([None; 256])
+    }
+}
+
+impl KeyDedup {
+    fn should_record(&mut self, source: KeySource, vk: u8, event_ms: u32) -> bool {
+        let slot = &mut self.0[usize::from(vk)];
+        if let Some(previous) = slot.as_mut()
+            && within_dedup_window(previous.time_ms, event_ms)
+        {
+            if previous.source != source {
+                previous.count -= 1;
+                if previous.count == 0 {
+                    *slot = None;
+                }
+                return false;
+            }
+            previous.count = previous.count.saturating_add(1);
+            previous.time_ms = event_ms;
+        } else {
+            *slot = Some(Unmatched {
+                source,
+                count: 1,
+                time_ms: event_ms,
+            });
+        }
+        true
+    }
+}
+
+#[derive(Default)]
+pub struct InputTracker {
+    raw_keys: KeyStream,
+    ll_keys: KeyStream,
+    dedup: KeyDedup,
+    last_ll_cb_count: u64,
+    raw_only_streak: u8,
     wheel_acc: i32,
     last_pt: Option<POINT>,
     monitor: Option<(RECT, f64)>,
@@ -84,35 +198,121 @@ impl InputTracker {
         }
         rec.note_input(now, idle_secs);
         match raw.header.dwType {
-            RIM_TYPEKEYBOARD => self.on_key(unsafe { raw.data.keyboard }, rec, now, tz),
+            RIM_TYPEKEYBOARD => {
+                // SAFETY: 仅读取当前消息入队时的系统毫秒时间戳。
+                let event_ms = unsafe { GetMessageTime() as u32 };
+                self.observe_hook_health(crate::keyhook::callback_count());
+                self.on_key_at(unsafe { raw.data.keyboard }, rec, now, event_ms, tz);
+            }
             RIM_TYPEMOUSE => self.on_mouse(unsafe { raw.data.mouse }, rec, now),
             _ => {}
         }
     }
 
-    fn on_key(&mut self, kb: RAWKEYBOARD, rec: &mut Recorder, now: i64, tz: &dyn TimeZone) {
+    /// 来自 `WH_KEYBOARD_LL` 的异步按键通知（补抓被 `RegisterHotKey` 占用的全局热键）。
+    pub fn on_ll_key(
+        &mut self,
+        ev: LlKeyEvent,
+        rec: &mut Recorder,
+        tz: &dyn TimeZone,
+        idle_secs: i64,
+    ) {
+        let now = crate::win::now_unix();
+        if !rec.is_recording() {
+            return;
+        }
+        rec.note_input(now, idle_secs);
+        self.raw_only_streak = 0;
+        self.last_ll_cb_count = crate::keyhook::callback_count();
+        self.on_ll_key_at(ev, rec, now, tz);
+    }
+
+    /// 结合双流计算当前有效修饰键：避免某修饰键只到达低级钩子时，先到的 Raw 主键漏判快捷键。
+    fn effective_modifiers(&self, vk: u8) -> u8 {
+        if keys::is_modifier(vk) || self.raw_keys.excluded_down() || self.ll_keys.excluded_down() {
+            0
+        } else {
+            self.raw_keys.modifiers() | self.ll_keys.modifiers()
+        }
+    }
+
+    fn on_ll_key_at(&mut self, ev: LlKeyEvent, rec: &mut Recorder, now: i64, tz: &dyn TimeZone) {
+        let Some(vk) = keys::normalize_vk(ev.vkey, ev.scan, ev.ri_flags) else {
+            return;
+        };
+        if let Some(mods) = self.key_press(
+            KeySource::LowLevel,
+            vk,
+            ev.is_up,
+            ev.time_ms,
+            rec.current_app().is_some(),
+        ) {
+            rec.add_key(vk, mods, now, tz);
+        }
+    }
+
+    fn on_key_at(
+        &mut self,
+        kb: RAWKEYBOARD,
+        rec: &mut Recorder,
+        now: i64,
+        event_ms: u32,
+        tz: &dyn TimeZone,
+    ) {
         let Some(vk) = keys::normalize_vk(kb.VKey, kb.MakeCode, kb.Flags) else {
             return;
         };
-        if kb.Flags as u32 & RI_KEY_BREAK != 0 {
-            self.keys.release(vk);
-            self.excluded_modifiers.release(vk);
-            return;
+        let is_up = kb.Flags as u32 & RI_KEY_BREAK != 0;
+        if let Some(mods) = self.key_press(
+            KeySource::Raw,
+            vk,
+            is_up,
+            event_ms,
+            rec.current_app().is_some(),
+        ) {
+            rec.add_key(vk, mods, now, tz);
         }
-        if !self.keys.press(vk) {
-            return; // 长按重复
-        }
-        let mods = if keys::is_modifier(vk) {
-            if rec.current_app().is_none() {
-                self.excluded_modifiers.press(vk);
-            }
-            0
-        } else if self.excluded_modifiers.any_down() {
-            0
-        } else {
-            self.keys.modifiers()
+    }
+
+    /// 两路共享按下、抬起和排除规则。只在首个有效按下时返回修饰键。
+    fn key_press(
+        &mut self,
+        source: KeySource,
+        vk: u8,
+        is_up: bool,
+        time_ms: u32,
+        recording: bool,
+    ) -> Option<u8> {
+        let (stream, other) = match source {
+            KeySource::Raw => (&mut self.raw_keys, &mut self.ll_keys),
+            KeySource::LowLevel => (&mut self.ll_keys, &mut self.raw_keys),
         };
-        rec.add_key(vk, mods, now, tz);
+        if is_up && keys::is_modifier(vk) {
+            other.release(vk);
+        }
+        if !stream.update(vk, is_up, recording) || !self.dedup.should_record(source, vk, time_ms) {
+            return None;
+        }
+        recording.then(|| self.effective_modifiers(vk))
+    }
+
+    fn observe_hook_health(&mut self, cb_count: u64) {
+        if cb_count != self.last_ll_cb_count {
+            self.last_ll_cb_count = cb_count;
+            self.raw_only_streak = 0;
+        } else {
+            self.raw_only_streak = self.raw_only_streak.saturating_add(1);
+        }
+    }
+
+    /// 连续多次仅收到 Raw 键盘事件且低级钩子回调计数纹丝不动，说明可能被 Windows 超时移除。
+    pub fn needs_hook_reinstall(&self) -> bool {
+        self.raw_only_streak >= STALE_HOOK_RAW_STREAK
+    }
+
+    pub fn mark_hook_reinstalled(&mut self, cb_count: u64) {
+        self.last_ll_cb_count = cb_count;
+        self.raw_only_streak = 0;
     }
 
     fn on_mouse(&mut self, m: RAWMOUSE, rec: &mut Recorder, now: i64) {
@@ -200,24 +400,17 @@ impl InputTracker {
 
     /// 锁屏 / 睡眠 / 暂停时清空按下状态和光标位置。
     pub fn reset(&mut self) {
-        self.keys.clear();
-        self.excluded_modifiers.clear();
+        self.raw_keys.clear();
+        self.ll_keys.clear();
+        self.dedup = KeyDedup::default();
         self.wheel_acc = 0;
         self.invalidate_monitors();
     }
 
     /// 定时校正：丢了抬起事件（例如管理员窗口在前台时松开）的键，按系统真实状态清掉。
     pub fn reconcile_keys(&mut self) {
-        if !self.keys.any_down() {
-            return;
-        }
-        for vk in 1..=254u8 {
-            if self.keys.is_down(vk) && unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 == 0
-            {
-                self.keys.release(vk);
-                self.excluded_modifiers.release(vk);
-            }
-        }
+        self.raw_keys.reconcile();
+        self.ll_keys.reconcile();
     }
 }
 
@@ -242,90 +435,4 @@ fn move_mm(last: POINT, cursor: &CURSORINFO, m: &RAWMOUSE, dpi: impl FnOnce() ->
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use windows_sys::Win32::UI::WindowsAndMessaging::CURSOR_SHOWING;
-
-    #[test]
-    fn shortcut_raw_input_requires_a_fresh_trigger_in_a_recorded_app() {
-        use echo_core::daytime::{DayStart, FixedOffset};
-        let mut r = Recorder::new(DayStart::default());
-        r.set_shortcuts(&echo_core::shortcuts::defaults());
-        let mut tracker = InputTracker::default();
-        let mut send = |rec: &mut Recorder, vk, flags| {
-            tracker.on_key(
-                RAWKEYBOARD {
-                    VKey: vk,
-                    Flags: flags,
-                    ..Default::default()
-                },
-                rec,
-                101,
-                &FixedOffset(0),
-            );
-        };
-        let up = RI_KEY_BREAK as u16;
-        r.set_foreground(Some(1), 100);
-        send(&mut r, 0x12, 2); // 右 Alt
-        r.set_foreground(Some(2), 101);
-        send(&mut r, 9, 0);
-        send(&mut r, 9, 0); // 长按
-        send(&mut r, 9, up);
-        send(&mut r, 0x12, 2 | up);
-        send(&mut r, 0x5c, 2);
-        send(&mut r, 9, 0);
-        send(&mut r, 9, up);
-        send(&mut r, 0x44, 0);
-        send(&mut r, 0x44, up);
-        send(&mut r, 0x5c, 2 | up);
-        r.set_foreground(None, 101);
-        send(&mut r, 0x5b, 2);
-        send(&mut r, 9, 0);
-        send(&mut r, 9, up);
-        r.set_foreground(Some(2), 101);
-        send(&mut r, 0x44, 0); // 排除期间按下的 Win 不参与匹配
-        send(&mut r, 0x44, up);
-        send(&mut r, 0x5b, 2 | up);
-        send(&mut r, 0x11, 2);
-        send(&mut r, 0x10, 0);
-        send(&mut r, 0x43, 0);
-        let shortcuts = r.live_delta(102).shortcuts;
-        assert_eq!(shortcuts.len(), 4);
-        for name in ["Alt+Tab", "Win+Tab", "Win+D", "Ctrl+Shift+C"] {
-            assert!(shortcuts.iter().any(|sc| sc.combo == name && sc.count == 1));
-        }
-    }
-
-    #[test]
-    fn raw_motion_requires_a_hidden_stationary_cursor_and_relative_input() {
-        let center = POINT { x: 960, y: 540 };
-        let mut cursor = CURSORINFO {
-            ptScreenPos: center,
-            ..Default::default()
-        };
-        let mut mouse = RAWMOUSE {
-            lLastX: 3,
-            lLastY: 4,
-            ..Default::default()
-        };
-        assert_eq!(
-            move_mm(center, &cursor, &mouse, || 192.0),
-            5.0 / 800.0 * MM_PER_INCH
-        );
-        mouse.usFlags = MOUSE_MOVE_ABSOLUTE;
-        assert_eq!(move_mm(center, &cursor, &mouse, || 96.0), 0.0);
-        mouse.usFlags = 0;
-        cursor.flags = CURSOR_SHOWING;
-        let edge = POINT { x: 0, y: 100 };
-        cursor.ptScreenPos = edge;
-        assert_eq!(move_mm(edge, &cursor, &mouse, || 96.0), 0.0);
-        assert_eq!(
-            move_mm(POINT { x: 6, y: 108 }, &cursor, &mouse, || 96.0),
-            10.0 / 96.0 * MM_PER_INCH
-        );
-        assert_eq!(
-            move_mm(POINT { x: 2000, y: 100 }, &cursor, &mouse, || 96.0),
-            0.0
-        );
-    }
-}
+mod tests;

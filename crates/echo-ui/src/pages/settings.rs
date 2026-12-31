@@ -5,6 +5,7 @@
 //! - 暂停 / 恢复 / 状态走 daemon 管道；导入和删除使用后台维护模式；
 //! - 导入、导出、删除排在同一设置线程，结果用 `slint::invoke_from_event_loop` 交回界面线程。
 
+mod appearance;
 pub(crate) mod migration;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,8 @@ struct State {
     export_dir: RefCell<Option<PathBuf>>,
     /// 只有最近一次请求可以更新状态（切页、手动刷新、暂停/恢复可能相继发生）。
     status_seq: Arc<AtomicU64>,
+    /// 多端同步设置页状态
+    sync: crate::pages::sync::SyncState,
 }
 
 pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
@@ -44,9 +47,10 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     load_from_config(ui, ctx);
     refresh_autostart(ui);
     crate::update::page::setup(ui, ctx);
+    crate::pages::sync::setup(ui, ctx, &state.sync);
 
     setup_developer(ui, ctx, &state);
-    setup_appearance(ui, ctx);
+    appearance::setup(ui, ctx);
     setup_record(ui, ctx);
     setup_privacy(ui, ctx, &state);
 
@@ -59,26 +63,40 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         refresh_autostart(&ui);
     });
 
-    let (weak, c) = (ui.as_weak(), ctx.clone());
+    let (weak, c, st) = (ui.as_weak(), ctx.clone(), state.clone());
     data.on_refresh_section(move |section| {
         let Some(ui) = weak.upgrade() else { return };
         match section {
             0 => super::achievement::festival::refresh(&ui, &c),
             1 => refresh_listed(&ui, &c),
-            2 => refresh_status(&ui, &c, &state),
-            4 if ui.global::<DeveloperData>().get_enabled() => {
+            2 => {
+                if c.reload_config_from_disk() {
+                    theme::apply(&ui, &c.config().appearance);
+                    load_from_config(&ui, &c);
+                }
+                crate::pages::sync::on_shown(&ui, &c, &st.sync);
+            }
+            3 => refresh_status(&ui, &c, &st),
+            5 if ui.global::<DeveloperData>().get_enabled() => {
                 ui.global::<DeveloperData>().invoke_refresh()
             }
             _ => {}
         }
     });
 
-    let weak = ui.as_weak();
+    let (weak, c, st) = (ui.as_weak(), ctx.clone(), state.clone());
     ctx.on_page_shown(move |page| {
         if page == Page::Settings
             && let Some(ui) = weak.upgrade()
         {
             refresh_autostart(&ui);
+            if c.reload_config_from_disk() {
+                theme::apply(&ui, &c.config().appearance);
+                load_from_config(&ui, &c);
+            }
+            if ui.global::<SettingsData>().get_section() == 2 {
+                crate::pages::sync::on_shown(&ui, &c, &st.sync);
+            }
         }
     });
 }
@@ -161,11 +179,10 @@ fn setup_developer(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
 }
 
 /// 从配置填充外观、记录两组的当前值。
-fn load_from_config(ui: &AppWindow, ctx: &AppCtx) {
+pub(crate) fn load_from_config(ui: &AppWindow, ctx: &AppCtx) {
     let data = ui.global::<SettingsData>();
     let cfg = ctx.config();
-    data.set_accent_index(cfg.appearance.accent.index() as i32);
-    data.set_theme_index(theme::theme_mode_index(cfg.appearance.theme));
+    appearance::load(&data, &cfg.appearance);
     let r = &cfg.record;
     data.set_allowlist(r.allowlist_enabled);
     let zones = zone_options(r.time_zone().fixed.map(|offset| offset.0 / 60));
@@ -178,26 +195,6 @@ fn load_from_config(ui: &AppWindow, ctx: &AppCtx) {
     data.set_day_start_text(format!("{}:{:02}", r.day_start_hour, r.day_start_minute).into());
     data.set_idle_index(idle_index(r.idle_minutes));
     data.set_idle_text(format!("{} 分钟", r.idle_minutes).into());
-}
-
-fn setup_appearance(ui: &AppWindow, ctx: &Rc<AppCtx>) {
-    let data = ui.global::<SettingsData>();
-
-    let (weak, c) = (ui.as_weak(), ctx.clone());
-    data.on_set_accent(move |i| {
-        let Some(ui) = weak.upgrade() else { return };
-        ui.global::<SettingsData>().set_accent_index(i);
-        c.update_config(|cfg| cfg.appearance.accent = theme::accent_from_index(i));
-        theme::apply(&ui, &c.config().appearance);
-    });
-
-    let (weak, c) = (ui.as_weak(), ctx.clone());
-    data.on_set_theme(move |i| {
-        let Some(ui) = weak.upgrade() else { return };
-        ui.global::<SettingsData>().set_theme_index(i);
-        c.update_config(|cfg| cfg.appearance.theme = theme::theme_mode_from_index(i));
-        theme::apply(&ui, &c.config().appearance);
-    });
 }
 
 // ---------------------------------------------------------------- 记录

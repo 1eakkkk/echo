@@ -50,22 +50,40 @@ impl AppCtx {
         self.config.borrow()
     }
 
-    /// 修改配置：写回 config.toml，并通知 daemon 重新加载。保存失败返回 false（内存里的修改仍然生效）。
+    /// 配置落盘成功后才更新界面内存，并通知后台重载。
     pub fn update_config(&self, f: impl FnOnce(&mut Config)) -> bool {
-        let mut cfg = self.config.borrow_mut();
-        f(&mut cfg);
-        self.save_config(&cfg)
-    }
-
-    /// 记录范围和时区必须与后台一致，保存失败时继续使用上一次的配置。
-    pub fn update_record(&self, f: impl FnOnce(&mut echo_core::config::Record)) -> bool {
         let mut next = self.config().clone();
-        f(&mut next.record);
+        f(&mut next);
         if !self.save_config(&next) {
             return false;
         }
         self.config.replace(next);
         true
+    }
+
+    /// 从磁盘重新读取配置（多端同步可能已改写 config.toml）。返回是否有变化。
+    pub fn reload_config_from_disk(&self) -> bool {
+        let Some(path) = &self.config_path else {
+            return false;
+        };
+        match Config::load(path) {
+            Ok(next) => {
+                let changed = next != *self.config.borrow();
+                if changed {
+                    *self.config.borrow_mut() = next;
+                }
+                changed
+            }
+            Err(e) => {
+                echo_core::log_warn!("重新读取配置失败：{e}");
+                false
+            }
+        }
+    }
+
+    /// 记录范围和时区必须与后台一致，保存失败时继续使用上一次的配置。
+    pub fn update_record(&self, f: impl FnOnce(&mut echo_core::config::Record)) -> bool {
+        self.update_config(|next| f(&mut next.record))
     }
 
     fn save_config(&self, cfg: &Config) -> bool {

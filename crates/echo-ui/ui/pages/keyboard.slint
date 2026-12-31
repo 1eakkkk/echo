@@ -5,7 +5,7 @@
 
 import { Theme, Layout } from "../theme.slint";
 import {
-    Button, ButtonKind, ScrollView, PageHeader, EmptyState, Card, Label, Icon, Icons, VDivider, SegmentedControl, TabularNumber
+    Button, ButtonKind, ScrollView, PageHeader, EmptyState, Card, Label, Icon, Icons, VDivider, SegmentedControl, TabularNumber, Dropdown, Switch
 } from "../components.slint";
 import { KeyboardKey, KeyboardHeatmap, KeyboardHeatLegend } from "../components/keyboard-heatmap.slint";
 import { KeyboardShortcut, KeyboardHour, ShortcutRow, HourBars, MouseStat } from "../components/keyboard-charts.slint";
@@ -27,9 +27,18 @@ export global KeyboardData {
     /// 按键换算句
     in-out property <string> keys-line;
 
+    in-out property <[string]> layout-options;
+    in-out property <int> layout-index;
+    in-out property <float> board-width: 22.5;
+    in-out property <float> board-width-compact: 18.25;
+    in-out property <float> board-height: 6.25;
+    in-out property <bool> collapsible-numpad: true;
+
     in-out property <[KeyboardKey]> keys;
     /// 「最常按 空格 · 18.2%」
     in-out property <string> top-key;
+    /// 紧凑配列下未在当前键盘图显示的按键提示
+    in-out property <string> unmapped-note;
 
     in-out property <[KeyboardShortcut]> shortcuts;
     in-out property <[KeyboardHour]> hours;
@@ -48,8 +57,15 @@ export global KeyboardData {
     in-out property <string> distance-line;
 
     in-out property <[string]> allowlist;
+    in-out property <bool> capture-all-shortcuts;
+    in property <bool> shortcut-save-failed;
+    /// 快捷键录制框获得焦点时为 true，暂停主窗口的导航快捷键
+    in-out property <bool> recording-shortcut: false;
     callback edit-shortcut(string, string) -> string;
+    callback set-capture-all-shortcuts(bool);
+    in-out property <string> recorded-shortcut;
     callback period-changed(int);
+    callback layout-changed(int);
 }
 
 component ShortcutPager inherits HorizontalLayout {
@@ -110,64 +126,162 @@ component ShortcutsCard inherits Card {
 
 component ShortcutSettings inherits Card {
     property <bool> expanded;
+    property <bool> manual;
+    property <string> recorded <=> KeyboardData.recorded-shortcut;
+    changed recorded => { root.error = ""; }
     property <string> error;
     property <int> offset;
     property <int> size: KeyboardData.allowlist.length;
-    title: "快捷键白名单 · " + root.size + " 项";
+    title: KeyboardData.capture-all-shortcuts
+        ? "快捷键统计 · 全部组合键"
+        : "快捷键白名单 · " + root.size + " 项";
     flat: true;
-    action-text: root.expanded ? "收起" : "管理";
-    action-clicked => { root.expanded = !root.expanded; }
-    Label {
-        text: "只统计名单中的组合。系统快捷键和管理员窗口的按键可能漏记。";
-        style: Theme.caption;
-        color: Theme.text-2;
+    action-text: KeyboardData.capture-all-shortcuts ? "" : (root.expanded ? "收起" : "管理");
+    action-clicked => {
+        root.expanded = !root.expanded;
+        if (!root.expanded) { KeyboardData.recording-shortcut = false; }
     }
-    if root.expanded: VerticalLayout {
+
+    HorizontalLayout {
+        spacing: Theme.space-12;
+        cross-axis-alignment: center;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Label {
+                text: "统计所有组合键";
+                style: Theme.body-strong;
+            }
+            Label {
+                text: KeyboardData.capture-all-shortcuts
+                    ? "记录含 Ctrl、Alt 或 Win 的组合及 Shift 功能键，每天最多 256 种。只保存次数。"
+                    : "关闭时只统计白名单中的组合。移除组合后仍保留历史次数。";
+                style: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
+            }
+        }
+        Switch {
+            accessible-name: "统计所有组合键";
+            checked <=> KeyboardData.capture-all-shortcuts;
+            toggled(on) => {
+                if (on) { KeyboardData.recording-shortcut = false; }
+                KeyboardData.set-capture-all-shortcuts(on);
+            }
+        }
+    }
+
+    if KeyboardData.shortcut-save-failed: Label {
+        text: "未能保存统计方式，请检查数据目录的写入权限。";
+        color: Theme.danger;
+        style: Theme.caption;
+    }
+    if !KeyboardData.capture-all-shortcuts && root.expanded: VerticalLayout {
         spacing: Theme.space-8;
         Label {
-            text: "手动输入组合名称，如 Alt+S、Ctrl+Shift+F。移除或恢复默认都保留历史次数。";
+            text: root.manual ? "以 + 分隔按键，例如 Ctrl+S 或 Win+Shift+S。"
+                : "点击输入框后按组合键。按回车添加，Esc 清空。系统占用的快捷键可手动输入。";
             style: Theme.caption;
             color: Theme.text-2;
+            wrap: word-wrap;
         }
         HorizontalLayout {
             spacing: Theme.space-8;
-            Rectangle {
+            if root.manual: Rectangle {
                 horizontal-stretch: 1;
                 height: Theme.control-height;
                 background: Theme.surface-2;
                 border-radius: Theme.radius-sm;
-                border-color: entry.has-focus ? Theme.accent : Theme.border-strong;
+                border-color: manual-input.has-focus ? Theme.accent : Theme.border-strong;
                 border-width: 1px;
-                entry := TextInput {
+                manual-input := TextInput {
                     x: Theme.space-8;
                     width: parent.width - 2 * Theme.space-8;
-                    height: 100%;
+                    height: parent.height;
+                    init => { self.focus(); }
+                    accessible-label: "手动输入快捷键";
+                    text <=> root.recorded;
                     single-line: true;
                     color: Theme.text;
                     font-size: Theme.body.size;
                     vertical-alignment: center;
-                    accessible-label: "快捷键名称";
-                    edited => { root.error = ""; }
-                    accepted => { add.clicked(); }
+                    accepted => { if (root.recorded != "") { add.clicked(); } }
                 }
-                if entry.text == "": Label {
+                if root.recorded == "": Label {
                     x: Theme.space-8;
-                    text: "例如 Alt+S";
+                    text: "例如 Win+Shift+S";
+                    height: parent.height;
                     color: Theme.text-3;
+                }
+            }
+            if !root.manual: Rectangle {
+                horizontal-stretch: 1;
+                height: Theme.control-height;
+                background: Theme.surface-2;
+                border-radius: Theme.radius-sm;
+                border-color: recorder.has-focus ? Theme.accent : Theme.border-strong;
+                border-width: 1px;
+                recorder := FocusScope {
+                    width: 100%;
+                    height: 100%;
+                    accessible-role: text-input;
+                    accessible-label: "录入快捷键";
+                    accessible-value: root.recorded;
+                    changed has-focus => { KeyboardData.recording-shortcut = self.has-focus; }
+                    key-pressed(event) => {
+                        if (event.text == Key.Escape && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift) {
+                            root.recorded = "";
+                            root.error = "";
+                            return accept;
+                        }
+                        if (event.text == Key.Return && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta && !event.modifiers.shift && root.recorded != "") {
+                            add.clicked();
+                            return accept;
+                        }
+                        if (event.text == Key.Tab) { return reject; }
+                        accept
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { recorder.focus(); }
+                    }
+                    Label {
+                        x: Theme.space-8;
+                        width: parent.width - 2 * Theme.space-8;
+                        height: 100%;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        text: root.recorded != ""
+                            ? root.recorded
+                            : (recorder.has-focus ? "请直接按下组合键…" : "点击这里按下组合键，如 Ctrl+1");
+                        color: root.recorded != ""
+                            ? Theme.text
+                            : (recorder.has-focus ? Theme.accent-strong : Theme.text-3);
+                    }
+                }
+            }
+            Button {
+                text: root.manual ? "按键录入" : "手动输入";
+                kind: ButtonKind.text;
+                clicked => {
+                    KeyboardData.recording-shortcut = false;
+                    root.manual = !root.manual;
+                    root.recorded = "";
                 }
             }
             add := Button {
                 text: "添加";
-                enabled: entry.text != "";
+                enabled: root.recorded != "";
                 clicked => {
-                    root.error = KeyboardData.edit-shortcut("add", entry.text);
-                    if (root.error == "") { entry.text = ""; root.offset = 0; }
+                    root.error = KeyboardData.edit-shortcut("add", root.recorded);
+                    if (root.error == "") { root.recorded = ""; root.offset = 0; }
                 }
             }
             Button {
                 text: "恢复默认";
                 kind: ButtonKind.text;
                 clicked => {
+                    root.recorded = "";
                     root.error = KeyboardData.edit-shortcut("restore", "");
                     root.offset = 0;
                 }
@@ -213,6 +327,9 @@ component HoursCard inherits Card {
 export component KeyboardPage {
     /// 当前是否显示（不可见时暂停动画）
     in property <bool> active;
+    changed active => {
+        if (!root.active) { KeyboardData.recording-shortcut = false; }
+    }
 
     /// 入场进度：第一次显示有数据的页面时 0 → 1（400ms），之后保持 1（同页只播放一次）
     property <float> grow: 0;
@@ -298,21 +415,39 @@ export component KeyboardPage {
             spacing: Theme.space-16;
 
             HorizontalLayout {
-                spacing: Theme.space-8;
+                spacing: Theme.space-12;
+                alignment: space-between;
                 Label {
                     text: "按键热力图";
                     style: Theme.heading;
+                    vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
-                KeyboardHeatLegend { }
+                HorizontalLayout {
+                    spacing: Theme.space-12;
+                    cross-axis-alignment: center;
+                    horizontal-stretch: 0;
+                    Dropdown {
+                        accessible-label: "键盘配列";
+                        items: KeyboardData.layout-options;
+                        current-index <=> KeyboardData.layout-index;
+                        width: 168px;
+                        selected(i) => { KeyboardData.layout-changed(i); }
+                    }
+                    KeyboardHeatLegend { }
+                }
             }
 
-            KeyboardHeatmap {
+            heatmap := KeyboardHeatmap {
                 // 键盘包含上百个键帽和文字，入场后仅在悬停、尺寸或数据改变时重绘。
                 clip: true;
                 cache-rendering-hint: root.grow >= 1 && self.width <= 4096phx;
                 scrolling: moving.running;
                 keys: KeyboardData.keys;
+                width-full: KeyboardData.board-width;
+                width-compact: KeyboardData.board-width-compact;
+                height-u: KeyboardData.board-height;
+                collapsible-numpad: KeyboardData.collapsible-numpad;
                 available-width: Layout.content-width;
                 grow: root.grow;
             }
@@ -326,7 +461,9 @@ export component KeyboardPage {
                     y: (parent.height - self.height) / 2;
                 }
                 Label {
-                    text: "只统计次数，不记录你输入的内容";
+                    text: "只统计次数，不记录你输入的内容"
+                        + (heatmap.show-numpad ? "" : " · 窗口较窄，已折叠小键盘")
+                        + (KeyboardData.unmapped-note == "" ? "" : " · " + KeyboardData.unmapped-note);
                     style: Theme.caption;
                     color: Theme.text-2;
                     horizontal-stretch: 1;

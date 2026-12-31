@@ -6,42 +6,14 @@ use std::path::Path;
 
 #[test]
 fn migration_roundtrip() {
-    if std::env::var_os("ECHO_IMPORT_TEST_CHILD").is_none() {
-        let dir = std::env::temp_dir().join(format!(
-            "echo-migration-{}-{}",
-            std::process::id(),
-            time::OffsetDateTime::now_utc().unix_timestamp_nanos()
-        ));
-        std::fs::create_dir(&dir).unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .env("ECHO_IMPORT_TEST_CHILD", "1")
-            .env("ECHO_DATA_DIR", &dir)
-            .args([
-                "--exact",
-                "snapshot::import_test::migration_roundtrip",
-                "--nocapture",
-            ])
-            .status()
-            .unwrap();
-        assert!(status.success());
-        std::fs::remove_dir_all(dir).unwrap();
+    let Some(dir) = isolated_test("snapshot::import_test::migration_roundtrip") else {
         return;
-    }
-    let dir = echo_core::paths::data_dir().unwrap();
-    assert!(
-        dir.starts_with(std::env::temp_dir())
-            && dir
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("echo-migration-")
-    );
-    assert!(!dir.join("echo.db").exists());
+    };
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     let queue = Arc::new(Mutex::new(VecDeque::new()));
     slint::platform::set_platform(Box::new(SnapPlatform {
         window: window.clone(),
-        start: Instant::now(),
+        start: Some(Instant::now()),
         queue: queue.clone(),
     }))
     .unwrap();
@@ -88,7 +60,7 @@ fn migration_roundtrip() {
     };
     ui.global::<Router>().invoke_go(Page::Settings);
     let settings = ui.global::<SettingsData>();
-    settings.set_section(2);
+    settings.set_section(3);
     settings.invoke_import_json();
     shot("sources");
     assert!(m.get_open());

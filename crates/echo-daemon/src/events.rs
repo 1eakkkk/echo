@@ -252,6 +252,18 @@ impl Daemon {
         if self.config.record.shortcuts != next.record.shortcuts {
             self.rec.set_shortcuts(&next.record.shortcuts);
         }
+        if self.config.sync != next.sync {
+            self.sync_worker
+                .configure(self.hwnd, &self.config_path, &next.sync);
+        }
+        let reload_shortcuts = self.config.record.shortcut_capture_all
+            != next.record.shortcut_capture_all
+            || self.config.day_start() != next.day_start()
+            || self.config.record.utc_offset_minutes != next.record.utc_offset_minutes;
+        if self.config.record.shortcut_capture_all != next.record.shortcut_capture_all {
+            self.rec
+                .set_shortcut_capture_all(next.record.shortcut_capture_all);
+        }
         self.config = next;
         let fixed = self.config.record.time_zone().fixed;
         if fixed != self.tz.fixed {
@@ -268,6 +280,9 @@ impl Daemon {
             self.gamepad.reset();
         }
         self.rec.set_day_start(self.config.day_start());
+        if reload_shortcuts {
+            self.restore_shortcut_limit(now_unix());
+        }
         self.scheduler.on_config(&self.config);
         self.sync_foreground();
         self.refresh_tray(now_unix());
@@ -292,6 +307,7 @@ impl Daemon {
     pub fn on_time_change(&mut self) {
         self.tz.system.reload();
         self.rec.invalidate_time();
+        self.restore_shortcut_limit(now_unix());
     }
 
     // ------------------------------------------------------------ 托盘
@@ -395,6 +411,16 @@ impl Daemon {
             Request::DataReset => {
                 self.data_reset();
                 (Response::Ok, false)
+            }
+            Request::SyncNow => {
+                let reply = if self.sync_worker.wake() {
+                    Response::Ok
+                } else {
+                    Response::Error {
+                        message: "多端同步未启动".into(),
+                    }
+                };
+                (reply, false)
             }
             Request::Status => (
                 Response::Status(DaemonStatus {
@@ -504,6 +530,7 @@ mod tests {
             echo_core::Db::open_in_memory().unwrap(),
             Config::default(),
             Default::default(),
+            Default::default(),
         )
     }
 
@@ -563,7 +590,7 @@ mod tests {
         unsafe {
             crate::wndproc(
                 std::ptr::null_mut(),
-                foreground::WM_APP_FOREGROUND,
+                crate::messages::FOREGROUND,
                 hidden as usize,
                 0,
             )

@@ -2,7 +2,7 @@
 // 只被 pages/settings.slint 使用。
 
 import { Theme } from "../theme.slint";
-import { Label, Icon, Icons, Divider, Button, ButtonKind, Tooltip, FocusRing, KeyboardFocus } from "../components.slint";
+import { Label, Icon, Icons, Divider, Button, ButtonKind, Tooltip, FocusRing, KeyboardFocus, ScrollView } from "../components.slint";
 
 /// 可以加入统计名单的应用（来自数据库的 app 表，按最近使用排序）。
 export struct AppChoice {
@@ -24,8 +24,8 @@ export global AppPickerData {
 /// 常驻分类栏。Tab 聚焦后可以通过上下键切换。
 export component SettingsNav {
     in-out property <int> current;
-    property <[string]> labels: ["外观与通用", "记录", "隐私与数据", "关于 Echo", "开发者"];
-    property <[image]> icons: [Icons.sun, Icons.clock, Icons.eye, Icons.info, Icons.code];
+    property <[string]> labels: ["外观与通用", "记录", "多端同步", "隐私与数据", "关于 Echo", "开发者"];
+    property <[image]> icons: [Icons.sun, Icons.clock, Icons.refresh-cw, Icons.eye, Icons.info, Icons.code];
     accessible-role: tab-list;
     height: root.labels.length * 44px - 4px;
 
@@ -77,6 +77,8 @@ export component SettingsNav {
 component MiniWindow inherits Rectangle {
     in property <bool> dark;
     property <color> ink: dark ? Theme.canvas-light : Theme.canvas-dark;
+    property <color> preview-accent: Theme.use-custom-accent
+        ? (dark ? Theme.custom-fill-dark : Theme.custom-fill-light) : Theme.accent;
     background: dark ? Theme.canvas-dark : Theme.canvas-light;
     Rectangle {
         x: 0;
@@ -88,7 +90,7 @@ component MiniWindow inherits Rectangle {
             width: 60%;
             height: 6px;
             border-radius: 3px;
-            background: i == 0 ? Theme.accent : root.ink.transparentize(0.83);
+            background: i == 0 ? root.preview-accent : root.ink.transparentize(0.83);
         }
     }
     Rectangle {
@@ -110,7 +112,7 @@ component MiniWindow inherits Rectangle {
                 height: parent.height * level;
                 y: parent.height - self.height;
                 border-radius: 3px;
-                background: i == 5 ? Theme.accent : Theme.accent.transparentize(0.62);
+                background: i == 5 ? root.preview-accent : root.preview-accent.transparentize(0.62);
             }
         }
     }
@@ -186,6 +188,62 @@ export component ThemeChoice {
     FocusRing { show: keys.show-ring; }
 }
 
+
+/// 设置页里的单行输入框：外观与搜索框一致，支持密码遮挡。
+export component SettingsTextField {
+    in property <string> placeholder;
+    in-out property <string> text;
+    in property <bool> password;
+    in property <bool> enabled: true;
+    in property <string> field-name;
+    in-out property <bool> has-focus: input.has-focus;
+
+    height: Theme.control-height;
+    horizontal-stretch: 1;
+    min-width: 160px;
+    opacity: root.enabled ? 1 : Theme.disabled-opacity;
+
+    Rectangle {
+        border-radius: Theme.radius-sm;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : Theme.border-strong;
+        background: Theme.surface;
+        animate border-color { duration: Theme.dur-micro; easing: Theme.ease; }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.space-12;
+        padding-right: Theme.space-12;
+        spacing: Theme.space-8;
+        cross-axis-alignment: center;
+
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            input := TextInput {
+                width: 100%;
+                height: 100%;
+                single-line: true;
+                vertical-alignment: center;
+                font-size: Theme.body.size;
+                color: Theme.text;
+                selection-background-color: Theme.accent-soft;
+                selection-foreground-color: Theme.text;
+                input-type: root.password ? InputType.password : InputType.text;
+                enabled: root.enabled;
+                text <=> root.text;
+                accessible-label: root.field-name != "" ? root.field-name : root.placeholder;
+            }
+            if input.text == "": Label {
+                width: 100%;
+                text: root.placeholder;
+                color: Theme.text-3;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 /// 设置行：左边标题 + 说明，右边放控件（子元素）。最小行高 64。
 export component SettingRow {
     in property <string> title;
@@ -222,7 +280,9 @@ export component AccentSwatch {
     in property <bool> selected;
     callback clicked();
 
-    property <color> fill: Theme.dark ? Theme.accent-presets[root.index].accent-dark : Theme.accent-presets[root.index].accent;
+    in property <bool> custom;
+    property <color> fill: root.custom ? Theme.accent
+        : Theme.dark ? Theme.accent-presets[root.index].accent-dark : Theme.accent-presets[root.index].accent;
 
     width: 32px;
     height: 32px;
@@ -246,7 +306,15 @@ export component AccentSwatch {
         width: parent.width - 2 * self.x;
         height: self.width;
         border-radius: self.height / 2;
-        background: root.fill;
+        background: root.custom && !root.selected ? Theme.surface-2 : root.fill;
+        border-width: root.custom ? 1px : 0px;
+        border-color: ta.has-hover ? Theme.text-2 : Theme.border-strong;
+        if root.custom && !root.selected: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: Icons.plus;
+            size: Theme.icon-size-sm;
+        }
         animate x { duration: Theme.move-fast; easing: Theme.ease; }
 
         if root.selected: Icon {
@@ -254,7 +322,7 @@ export component AccentSwatch {
             y: (parent.height - self.height) / 2;
             source: Icons.check;
             size: 14px;
-            color: Theme.accent-presets[root.index].on-accent;
+            color: Theme.on-accent;
         }
     }
 
