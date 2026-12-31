@@ -58,7 +58,7 @@ foreach ($exe in $exes) {
 Write-Host '==> ISCC installer\echo.iss' -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'dist') | Out-Null
 # 由本次打包的锁文件生成普通依赖清单，避免手工维护间接依赖。
-$tree = & cargo tree --locked -p echo-daemon -p echo-ui --edges normal --prefix none --format '{p} | {l} | {r}'
+$tree = & cargo tree --locked --color never -p echo-daemon -p echo-ui --edges normal --prefix none --format '{p} | {l} | {r}'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $deps = $tree | Where-Object { $_ -and $_ -notmatch '^echo-(core|sync|daemon|ui) ' } |
     ForEach-Object { $_ -replace ' \(\*\)$', '' } | Sort-Object -Unique
