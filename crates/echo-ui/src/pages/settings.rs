@@ -5,6 +5,7 @@
 //! - 暂停 / 恢复 / 状态走 daemon 管道；导入和删除使用后台维护模式；
 //! - 导入、导出、删除排在同一设置线程，结果用 `slint::invoke_from_event_loop` 交回界面线程。
 
+mod appearance;
 pub(crate) mod migration;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -49,7 +50,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     crate::pages::sync::setup(ui, ctx, &state.sync);
 
     setup_developer(ui, ctx, &state);
-    setup_appearance(ui, ctx);
+    appearance::setup(ui, ctx);
     setup_record(ui, ctx);
     setup_privacy(ui, ctx, &state);
 
@@ -181,8 +182,7 @@ fn setup_developer(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
 pub(crate) fn load_from_config(ui: &AppWindow, ctx: &AppCtx) {
     let data = ui.global::<SettingsData>();
     let cfg = ctx.config();
-    data.set_accent_index(cfg.appearance.accent.index() as i32);
-    data.set_theme_index(theme::theme_mode_index(cfg.appearance.theme));
+    appearance::load(&data, &cfg.appearance);
     let r = &cfg.record;
     data.set_allowlist(r.allowlist_enabled);
     let zones = zone_options(r.time_zone().fixed.map(|offset| offset.0 / 60));
@@ -195,26 +195,6 @@ pub(crate) fn load_from_config(ui: &AppWindow, ctx: &AppCtx) {
     data.set_day_start_text(format!("{}:{:02}", r.day_start_hour, r.day_start_minute).into());
     data.set_idle_index(idle_index(r.idle_minutes));
     data.set_idle_text(format!("{} 分钟", r.idle_minutes).into());
-}
-
-fn setup_appearance(ui: &AppWindow, ctx: &Rc<AppCtx>) {
-    let data = ui.global::<SettingsData>();
-
-    let (weak, c) = (ui.as_weak(), ctx.clone());
-    data.on_set_accent(move |i| {
-        let Some(ui) = weak.upgrade() else { return };
-        ui.global::<SettingsData>().set_accent_index(i);
-        c.update_config(|cfg| cfg.appearance.accent = theme::accent_from_index(i));
-        theme::apply(&ui, &c.config().appearance);
-    });
-
-    let (weak, c) = (ui.as_weak(), ctx.clone());
-    data.on_set_theme(move |i| {
-        let Some(ui) = weak.upgrade() else { return };
-        ui.global::<SettingsData>().set_theme_index(i);
-        c.update_config(|cfg| cfg.appearance.theme = theme::theme_mode_from_index(i));
-        theme::apply(&ui, &c.config().appearance);
-    });
 }
 
 // ---------------------------------------------------------------- 记录

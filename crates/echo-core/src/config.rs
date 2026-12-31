@@ -345,6 +345,67 @@ impl ThemeMode {
     }
 }
 
+/// 界面文字大小档位。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum FontSize {
+    Small,
+    #[default]
+    Normal,
+    Large,
+    ExtraLarge,
+}
+
+impl FontSize {
+    pub const ALL: [FontSize; 4] = [
+        FontSize::Small,
+        FontSize::Normal,
+        FontSize::Large,
+        FontSize::ExtraLarge,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FontSize::Small => "small",
+            FontSize::Normal => "normal",
+            FontSize::Large => "large",
+            FontSize::ExtraLarge => "extra_large",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FontSize::Small => "小",
+            FontSize::Normal => "标准",
+            FontSize::Large => "较大",
+            FontSize::ExtraLarge => "超大",
+        }
+    }
+
+    /// 相对标准字号的缩放倍率。
+    pub fn scale(self) -> f32 {
+        match self {
+            FontSize::Small => 0.9,
+            FontSize::Normal => 1.0,
+            FontSize::Large => 1.1,
+            FontSize::ExtraLarge => 1.2,
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|p| p.as_str().eq_ignore_ascii_case(s.trim()))
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|p| *p == self).unwrap_or(1)
+    }
+
+    pub fn from_index(i: usize) -> Self {
+        Self::ALL.get(i).copied().unwrap_or_default()
+    }
+}
+
 /// 键盘统计页热力图展示的物理配列（仅影响前台显示与映射，后台始终完整记录所有按键）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum KeyboardLayout {
@@ -430,6 +491,7 @@ impl KeyboardLayout {
 lenient_str_enum!(AccentPreset);
 lenient_str_enum!(ThemeMode);
 lenient_str_enum!(KeyboardLayout);
+lenient_str_enum!(FontSize);
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -437,6 +499,28 @@ pub struct Appearance {
     pub accent: AccentPreset,
     pub theme: ThemeMode,
     pub keyboard_layout: KeyboardLayout,
+    /// 自定义强调色（`#RRGGBB`）；`Some` 时覆盖预设强调色。
+    pub custom_accent: Option<String>,
+    /// 自定义界面字体家族名；`None` 时使用内置默认字体。
+    pub font_family: Option<String>,
+    pub font_size: FontSize,
+}
+
+/// 解析 6 位十六进制颜色（支持 `#RRGGBB` 或 `RRGGBB`，大小写不敏感）。
+pub fn parse_hex_color(s: &str) -> Option<(u8, u8, u8)> {
+    let hex = s.trim().strip_prefix('#').unwrap_or(s.trim());
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some((r, g, b))
+}
+
+/// 格式化 RGB 为规范的大写 `#RRGGBB`。
+pub fn format_hex_color((r, g, b): (u8, u8, u8)) -> String {
+    format!("#{r:02X}{g:02X}{b:02X}")
 }
 
 // ---------------------------------------------------------------- 记录
@@ -800,6 +884,9 @@ mod tests {
         assert_eq!(c.appearance.accent, AccentPreset::Apricot);
         assert_eq!(c.appearance.theme, ThemeMode::System);
         assert_eq!(c.appearance.keyboard_layout, KeyboardLayout::Full104);
+        assert_eq!(c.appearance.custom_accent, None);
+        assert_eq!(c.appearance.font_family, None);
+        assert_eq!(c.appearance.font_size, FontSize::Normal);
         assert_eq!(c.day_start(), DayStart::new(4, 0));
         assert_eq!(c.record.idle_minutes, 5);
         assert_eq!(c.record.idle_secs(), 300);
@@ -910,11 +997,12 @@ mode = \"webdav_compat\"
     #[test]
     fn unknown_enum_values_fall_back() {
         let c = Config::from_toml(
-            "[appearance]\naccent = \"purple\"\ntheme = \"DARK\"\nkeyboard_layout = \"ergodox\"",
+            "[appearance]\naccent = \"purple\"\ntheme = \"DARK\"\nkeyboard_layout = \"ergodox\"\nfont_size = \"giant\"",
         )
         .unwrap();
         assert_eq!(c.appearance.accent, AccentPreset::Apricot);
         assert_eq!(c.appearance.theme, ThemeMode::Dark);
+        assert_eq!(c.appearance.font_size, FontSize::Normal);
         assert_eq!(c.appearance.keyboard_layout, KeyboardLayout::Full104);
     }
 
@@ -930,6 +1018,9 @@ mode = \"webdav_compat\"
         c.appearance.accent = AccentPreset::Graphite;
         c.appearance.theme = ThemeMode::Dark;
         c.appearance.keyboard_layout = KeyboardLayout::Compact75_81;
+        c.appearance.custom_accent = Some("#6366F1".into());
+        c.appearance.font_family = Some("LXGW Bright".into());
+        c.appearance.font_size = FontSize::Large;
         c.record.day_start_minute = 30;
         c.record.utc_offset_minutes = Some(345);
         c.record.allowlist_enabled = true;
@@ -985,5 +1076,35 @@ mode = \"webdav_compat\"
             KeyboardLayout::parse("compact_75"),
             Some(KeyboardLayout::Compact75_81)
         );
+    }
+
+    #[test]
+    fn font_size_roundtrip_and_index() {
+        let expected_scales = [
+            (FontSize::Small, 0.9),
+            (FontSize::Normal, 1.0),
+            (FontSize::Large, 1.1),
+            (FontSize::ExtraLarge, 1.2),
+        ];
+        for (i, (size, scale)) in expected_scales.into_iter().enumerate() {
+            assert_eq!(FontSize::ALL[i], size);
+            assert_eq!(size.index(), i);
+            assert_eq!(FontSize::from_index(i), size);
+            assert_eq!(FontSize::parse(size.as_str()), Some(size));
+            assert!(!size.label().is_empty());
+            assert!((size.scale() - scale).abs() < 1e-6);
+        }
+        assert_eq!(FontSize::from_index(99), FontSize::Normal);
+        assert_eq!(FontSize::parse(" EXTRA_LARGE "), Some(FontSize::ExtraLarge));
+    }
+
+    #[test]
+    fn hex_color_parsing_and_formatting() {
+        assert_eq!(parse_hex_color("#6366f1"), Some((0x63, 0x66, 0xF1)));
+        assert_eq!(parse_hex_color("  f27a3e "), Some((0xF2, 0x7A, 0x3E)));
+        assert_eq!(format_hex_color((0x63, 0x66, 0xF1)), "#6366F1");
+        for bad in ["", "#fff", "#12345", "#1234567", "#GGGGGG", "+1+2+3", "red"] {
+            assert_eq!(parse_hex_color(bad), None, "{bad}");
+        }
     }
 }

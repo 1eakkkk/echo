@@ -37,6 +37,7 @@ const MAX_TIME_TS: i64 = 253_402_300_799; // 9999-12-31 23:59:59 UTC
 /// 参与同步的配置字段（只含用户偏好；记录规则、时区和自动更新保持每台设备独立）。
 pub const CFG_PATHS: &[&str] = &[
     "appearance.accent",
+    "appearance.custom_accent",
     "appearance.theme",
     "reminders.sedentary",
     "reminders.eye",
@@ -1472,6 +1473,9 @@ mod tests {
     fn config_and_achievement_roundtrip() {
         let mut cfg = config();
         cfg.appearance.accent = echo_core::config::AccentPreset::Mint;
+        cfg.appearance.custom_accent = Some("#0E785C".into());
+        cfg.appearance.keyboard_layout = echo_core::config::KeyboardLayout::Compact65;
+        cfg.appearance.font_family = Some("Device specific".into());
         cfg.reminders.eye.enabled = true;
         cfg.reminders.app_limits.push(echo_core::config::AppLimit {
             exe_name: "Game.exe".into(),
@@ -1496,6 +1500,15 @@ mod tests {
             target.appearance.accent,
             echo_core::config::AccentPreset::Mint
         );
+        assert_eq!(
+            target.appearance.custom_accent,
+            cfg.appearance.custom_accent
+        );
+        assert_eq!(
+            target.appearance.keyboard_layout,
+            echo_core::config::KeyboardLayout::Full104
+        );
+        assert!(target.appearance.font_family.is_none());
         assert!(target.reminders.eye.enabled);
         assert_eq!(target.rituals.birthday.as_deref(), Some("03-04"));
         assert_eq!(target.reminders.app_limits.len(), 1);

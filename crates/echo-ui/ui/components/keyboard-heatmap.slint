@@ -93,7 +93,7 @@ export component KeyboardHeatmap inherits Rectangle {
                 x: 1px;
                 width: parent.width - 2px;
                 height: parent.height;
-                text: key.label;
+                text: key.label == "Backspace" && self.width < 6 * Theme.caption.size ? "Bksp" : key.label;
                 font-size: key.w <= 1 && self.width < 40px ? 10px : Theme.caption.size;
                 font-weight: Theme.weight-semibold;
                 color: cap.parent-level >= 3 ? Theme.on-accent

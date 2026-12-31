@@ -124,7 +124,18 @@ const EMPTY: Birthday = Birthday {
 fn save(data: &BirthdayData<'_>, ctx: &AppCtx, value: Option<Birthday>) {
     let next = value.map(Birthday::to_config);
     if ctx.config().rituals.birthday != next || data.get_failed() {
-        data.set_failed(!ctx.update_config(|cfg| cfg.rituals.birthday = next));
+        let saved = ctx.update_config(|cfg| cfg.rituals.birthday = next);
+        data.set_failed(!saved);
+        if !saved {
+            let prev = ctx
+                .config()
+                .rituals
+                .birthday
+                .as_deref()
+                .and_then(festival::parse_birthday);
+            show(data, ctx, prev.unwrap_or(EMPTY));
+            return;
+        }
         invalidate();
     }
     show(data, ctx, value.unwrap_or(EMPTY));

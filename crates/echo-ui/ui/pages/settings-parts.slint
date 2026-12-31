@@ -77,6 +77,8 @@ export component SettingsNav {
 component MiniWindow inherits Rectangle {
     in property <bool> dark;
     property <color> ink: dark ? Theme.canvas-light : Theme.canvas-dark;
+    property <color> preview-accent: Theme.use-custom-accent
+        ? (dark ? Theme.custom-fill-dark : Theme.custom-fill-light) : Theme.accent;
     background: dark ? Theme.canvas-dark : Theme.canvas-light;
     Rectangle {
         x: 0;
@@ -88,7 +90,7 @@ component MiniWindow inherits Rectangle {
             width: 60%;
             height: 6px;
             border-radius: 3px;
-            background: i == 0 ? Theme.accent : root.ink.transparentize(0.83);
+            background: i == 0 ? root.preview-accent : root.ink.transparentize(0.83);
         }
     }
     Rectangle {
@@ -110,7 +112,7 @@ component MiniWindow inherits Rectangle {
                 height: parent.height * level;
                 y: parent.height - self.height;
                 border-radius: 3px;
-                background: i == 5 ? Theme.accent : Theme.accent.transparentize(0.62);
+                background: i == 5 ? root.preview-accent : root.preview-accent.transparentize(0.62);
             }
         }
     }
@@ -278,7 +280,9 @@ export component AccentSwatch {
     in property <bool> selected;
     callback clicked();
 
-    property <color> fill: Theme.dark ? Theme.accent-presets[root.index].accent-dark : Theme.accent-presets[root.index].accent;
+    in property <bool> custom;
+    property <color> fill: root.custom ? Theme.accent
+        : Theme.dark ? Theme.accent-presets[root.index].accent-dark : Theme.accent-presets[root.index].accent;
 
     width: 32px;
     height: 32px;
@@ -302,7 +306,15 @@ export component AccentSwatch {
         width: parent.width - 2 * self.x;
         height: self.width;
         border-radius: self.height / 2;
-        background: root.fill;
+        background: root.custom && !root.selected ? Theme.surface-2 : root.fill;
+        border-width: root.custom ? 1px : 0px;
+        border-color: ta.has-hover ? Theme.text-2 : Theme.border-strong;
+        if root.custom && !root.selected: Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: Icons.plus;
+            size: Theme.icon-size-sm;
+        }
         animate x { duration: Theme.move-fast; easing: Theme.ease; }
 
         if root.selected: Icon {
@@ -310,7 +322,7 @@ export component AccentSwatch {
             y: (parent.height - self.height) / 2;
             source: Icons.check;
             size: 14px;
-            color: Theme.accent-presets[root.index].on-accent;
+            color: Theme.on-accent;
         }
     }
 

@@ -1,7 +1,7 @@
 // Echo 设计 token（docs/DESIGN.md 第 1–3、7、8 节）。
 //
 // 规则：整个界面只有这个文件里出现字面色值。页面和组件一律通过 `Theme.xxx` 取值。
-// Rust 侧只写 4 个输入属性：`dark`、`accent-preset`、`system-reduce-motion`、`font-family`（见 src/theme.rs）。
+// Rust 写入外观设置与系统偏好，统一由 Theme 派生各组件的语义色。
 
 /// 一档文字样式（字号 / 行高 / 字重）。
 export struct TextStyle {
@@ -36,12 +36,24 @@ export global Theme {
     in-out property <bool> dark: false;
     /// 强调色预设序号 0–5，顺序与 echo_core::config::AccentPreset::ALL 一致：杏橘 / 薄荷 / 晴空 / 莓果 / 琥珀 / 石墨。
     in-out property <int> accent-preset: 0;
+    /// 是否使用自定义强调色（为 true 时覆盖 accent-preset）。
+    in-out property <bool> use-custom-accent: false;
+    /// 自定义强调色主色。
+    in-out property <color> custom-accent-color: #F27A3E;
+    /// 自定义强调色过亮时为 true，按钮上的文字改用深色保证对比度。
+    in-out property <bool> custom-accent-dark-text: false;
+    in property <color> custom-fill-light;
+    in property <color> custom-fill-dark;
+    in property <color> custom-ink-light;
+    in property <color> custom-ink-dark;
     /// 系统「动画效果」关闭时为 true：去掉位移类动画，只保留淡入淡出。
     in-out property <bool> system-reduce-motion: false;
     in-out property <bool> preview-reduce-motion: false;
     out property <bool> reduce-motion: system-reduce-motion || preview-reduce-motion;
     /// 界面字体家族。HarmonyOS Sans SC 三个字重齐全时用它，否则回退到 Microsoft YaHei UI（见 src/fonts.rs）。
     in-out property <string> font-family: "Microsoft YaHei UI";
+    /// 界面文字缩放倍率（0.9 / 1.0 / 1.1 / 1.2，见 echo_core::config::FontSize）。
+    in-out property <float> font-scale: 1.0;
 
     // ------------------------------------------------------------ 1.1 中性色
 
@@ -117,7 +129,18 @@ export global Theme {
             on-accent: #FFFFFF,
         },
     ];
-    property <AccentSet> current-accent: accent-presets[max(0, min(5, accent-preset))];
+    property <AccentSet> custom-accent-set: {
+        accent: custom-fill-light,
+        strong: custom-ink-light,
+        soft: custom-fill-light.mix(canvas-light, 0.10),
+        accent-dark: custom-fill-dark,
+        strong-dark: custom-ink-dark,
+        soft-dark: custom-fill-dark.mix(canvas-dark, 0.18),
+        on-accent: (dark || custom-accent-dark-text) ? #000000 : white,
+    };
+    property <AccentSet> current-accent: use-custom-accent
+        ? custom-accent-set
+        : accent-presets[max(0, min(5, accent-preset))];
 
     /// 强调色填充：导航选中竖条、主按钮、开关开启、焦点环、单系列图表
     out property <color> accent: dark ? current-accent.accent-dark : current-accent.accent;
@@ -128,8 +151,8 @@ export global Theme {
     /// 强调色填充上的文字颜色
     out property <color> on-accent: current-accent.on-accent;
     /// 主按钮悬停加深 6%、按下加深 12%（深色模式反过来提亮）
-    out property <color> accent-hover: dark ? accent.brighter(0.06) : accent.darker(0.064);
-    out property <color> accent-pressed: dark ? accent.brighter(0.12) : accent.darker(0.136);
+    out property <color> accent-hover: use-custom-accent ? accent.mix((dark || custom-accent-dark-text) ? white : #000000, 0.93) : dark ? accent.brighter(0.06) : accent.darker(0.064);
+    out property <color> accent-pressed: use-custom-accent ? accent.mix((dark || custom-accent-dark-text) ? white : #000000, 0.87) : dark ? accent.brighter(0.12) : accent.darker(0.136);
     /// 「底唇」：主按钮、选中块下沿那一道更深的实色边（多邻国式的按压手感）
     out property <color> accent-lip: dark ? accent.darker(0.32) : accent.darker(0.22);
     /// 选中块的描边（浅色底上的一圈淡强调色）
@@ -182,22 +205,25 @@ export global Theme {
     out property <int> weight-semibold: 600;
     out property <int> weight-bold: 700;
 
+    /// 主数字温和缩放系数，避免超大档位撑爆窄窗口顶栏
+    property <float> display-scale: 1.0 + (font-scale - 1.0) * 0.65;
+
     /// 页面主数字
-    out property <TextStyle> display: { size: 48px, line-height: 56px, weight: 700 };
+    out property <TextStyle> display: { size: round(48 * display-scale) * 1px, line-height: round(56 * display-scale) * 1px, weight: 700 };
     /// 页面标题、问候语
-    out property <TextStyle> title: { size: 30px, line-height: 40px, weight: 700 };
+    out property <TextStyle> title: { size: round(30 * font-scale) * 1px, line-height: round(40 * font-scale) * 1px, weight: 700 };
     /// 卡片标题
-    out property <TextStyle> heading: { size: 16px, line-height: 24px, weight: 700 };
+    out property <TextStyle> heading: { size: round(16 * font-scale) * 1px, line-height: round(24 * font-scale) * 1px, weight: 700 };
     /// 卡片里的次级大数字
-    out property <TextStyle> number: { size: 30px, line-height: 38px, weight: 700 };
+    out property <TextStyle> number: { size: round(30 * font-scale) * 1px, line-height: round(38 * font-scale) * 1px, weight: 700 };
     /// 正文、列表
-    out property <TextStyle> body: { size: 14px, line-height: 22px, weight: 400 };
+    out property <TextStyle> body: { size: round(14 * font-scale) * 1px, line-height: round(22 * font-scale) * 1px, weight: 400 };
     /// 列表里的数值、按钮文字
-    out property <TextStyle> body-strong: { size: 14px, line-height: 22px, weight: 600 };
+    out property <TextStyle> body-strong: { size: round(14 * font-scale) * 1px, line-height: round(22 * font-scale) * 1px, weight: 600 };
     /// 分组小标题（Notion 式的灰色小字）
-    out property <TextStyle> overline: { size: 12px, line-height: 18px, weight: 600 };
+    out property <TextStyle> overline: { size: round(12 * font-scale) * 1px, line-height: round(18 * font-scale) * 1px, weight: 600 };
     /// 说明、坐标轴、时间戳
-    out property <TextStyle> caption: { size: 12px, line-height: 18px, weight: 400 };
+    out property <TextStyle> caption: { size: round(12 * font-scale) * 1px, line-height: round(18 * font-scale) * 1px, weight: 400 };
 
     // ------------------------------------------------------------ 3. 形状、间距、层级
 
