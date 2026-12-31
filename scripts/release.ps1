@@ -12,8 +12,18 @@ if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') {
     Write-Host "版本号格式不对：$Version（例如 0.2.0 或 0.2.0-beta.1）" -ForegroundColor Red
     exit 1
 }
-if (git status --porcelain) {
+$changes = git status --porcelain
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($changes) {
     Write-Host '工作区有未提交的改动，请先提交或暂存' -ForegroundColor Red
+    exit 1
+}
+
+$tag = "v$Version"
+$existing = git tag --list $tag
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($existing) {
+    Write-Host "标签 $tag 已存在" -ForegroundColor Red
     exit 1
 }
 
@@ -32,8 +42,12 @@ for ($i = 0; $i -lt $lines.Length; $i++) {
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 git add Cargo.toml Cargo.lock
-git commit -m "chore(release): v$Version"
-git tag "v$Version"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+git commit -m "chore(release): $tag"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+# 显式传入说明，启用 tag.gpgSign 时沿用用户的签名设置，无需交互式编辑器。
+git tag -m "Echo $Version" $tag
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host ''
 Write-Host "已提交并打好标签 v$Version。确认无误后推送：" -ForegroundColor Green
