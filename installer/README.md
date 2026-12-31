@@ -5,7 +5,7 @@ Echo 用 [Inno Setup](https://jrsoftware.org/isinfo.php) 6 打包成单个安装
 | 文件 | 说明 |
 |---|---|
 | `echo.iss` | 安装脚本（UTF-8 带 BOM，CRLF；改动时保持编码） |
-| `THIRD-PARTY-NOTICES.txt` | 第三方声明，随程序安装到 `{app}`；**发布前补齐其中的待办** |
+| `THIRD-PARTY-NOTICES.txt` | 第三方声明模板，打包时自动追加 Cargo 锁定的 Windows 普通依赖清单 |
 | `wizard-image.bmp` / `@2x` | 向导大图 164×314 / 328×628（欢迎页、完成页） |
 | `wizard-small.bmp` / `@2x` | 向导小图 55×55 / 110×110（其余页面右上角） |
 | `preview/` | 向导图的 PNG 预览（已 gitignore） |
@@ -29,7 +29,7 @@ cargo run --release --manifest-path tools/icon-gen/Cargo.toml -- wizard [大图�
 powershell -NoProfile -File scripts/package.ps1
 ```
 
-流程：读根 `Cargo.toml` 的 `[workspace.package].version` → `cargo build --release -p echo-daemon -p echo-ui` →
+流程：读根 `Cargo.toml` 的 `[workspace.package].version` → `cargo build --release --locked -p echo-daemon -p echo-ui` →
 `ISCC.exe /DAppVersion=<版本> installer\echo.iss` → 输出 `dist/Echo-Setup-<版本>.exe`，最后打印两个 exe 和安装包的体积（填进 `docs/perf.md`）。
 
 ### 简体中文向导
@@ -42,7 +42,7 @@ powershell -NoProfile -File scripts/package.ps1
 
 ## 安装程序做了什么
 
-- 装到 `%LOCALAPPDATA%\Programs\Echo`：`EchoDaemon.exe`、`Echo.exe`、`THIRD-PARTY-NOTICES.txt`（图片和字体都编译在 exe 里）。
+- 装到 `%LOCALAPPDATA%\Programs\Echo`：`EchoDaemon.exe`、`Echo.exe`、`THIRD-PARTY-NOTICES.txt` 和 `LICENSE.txt`。图标随程序打包，默认使用系统字体。
 - 开始菜单快捷方式 `Echo` → `Echo.exe`，AUMID `Echo.App`（Toast 依赖它）。
 - 任务：创建桌面快捷方式（默认不勾）；开机自动启动（默认勾）→ `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下值 `Echo` = `"<安装目录>\EchoDaemon.exe"`。
 - 覆盖安装：复制文件前运行旧版 `EchoDaemon.exe --quit`；`Echo.exe` 若开着由 Restart Manager（`CloseApplications`）关闭。数据目录不动。

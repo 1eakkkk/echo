@@ -1,7 +1,7 @@
 //! echo-ui 构建脚本：
 //!
 //! 1. 编译 `ui/app.slint`，所有图片 / 图标都嵌进 exe（`EmbedFiles`），发布时只需要 Echo.exe 一个文件；
-//! 2. 扫描 `assets/fonts/`，为其中每个字体生成一条 `include_bytes!`（见 `src/fonts.rs`）。
+//! 2. 只有三种字重齐全时，才把可选的 HarmonyOS Sans SC 编译进 exe。
 //!    用户把 HarmonyOS Sans SC 放进该目录后重新编译即可自动生效，不用改代码；
 //! 3. 生成 `.rc`，用 `embed-resource` 嵌入 exe 图标（`assets/app.ico`）、版本信息和 manifest
 //!    （PerMonitorV2 DPI、长路径、UTF-8 代码页、Common Controls v6）。
@@ -36,26 +36,19 @@ fn generate_font_table(fonts_dir: &Path, out_dir: &Path) {
     // 目录本身也要监听：新增 / 删除字体文件时重新运行
     println!("cargo:rerun-if-changed={}", fonts_dir.display());
 
-    let mut files: Vec<PathBuf> = std::fs::read_dir(fonts_dir)
-        .map(|rd| {
-            rd.flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.is_file()
-                        && p.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                            matches!(e.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc")
-                        })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    files.sort();
+    let files = ["Regular", "Medium", "Bold"]
+        .map(|weight| fonts_dir.join(format!("HarmonyOS_Sans_SC_{weight}.ttf")));
+    let fonts = if files.iter().all(|file| file.is_file()) {
+        files.as_slice()
+    } else {
+        &[]
+    };
 
     let mut code = String::from(
         "/// 构建时从 `assets/fonts/` 扫描到的字体（文件名, 内容）。由 build.rs 生成，不要手改。\n\
          pub static EMBEDDED_FONTS: &[(&str, &[u8])] = &[\n",
     );
-    for path in &files {
+    for path in fonts {
         println!("cargo:rerun-if-changed={}", path.display());
         let name = path
             .file_name()

@@ -4,12 +4,6 @@
 Echo 使用了下列第三方软件和资源。感谢这些项目的作者。
 Echo includes the following third-party software and assets.
 
-【发布前待办】
-- HarmonyOS Sans：把华为官方下载包里的《HarmonyOS Sans 字体许可协议》原文贴到第 4 节。
-- Rust crate：用 cargo-about 或 cargo-license 核对完整依赖树（含间接依赖），补全第 5 节的清单。
-发布前删除本段。
-
-
 ------------------------------------------------------------------------
 1. Slint（界面框架）
 ------------------------------------------------------------------------
@@ -60,22 +54,20 @@ See https://sqlite.org/copyright.html
 
 
 ------------------------------------------------------------------------
-4. HarmonyOS Sans（界面字体）
+4. 同步服务标识 / Storage provider logos
 ------------------------------------------------------------------------
-Copyright 2021 Huawei Device Co., Ltd. All Rights Reserved.
-
-HarmonyOS Sans 依据《HarmonyOS Sans 字体许可协议》免费使用并随软件分发；
-字体本身不得单独出售。
-
-【待补：在此粘贴官方许可协议原文】
+阿里云盘、夸克网盘、天翼云盘、中国移动云盘和腾讯微云的图标来自对应的服务网站，
+仅用于辨认同步目标。相关商标和图标归各服务商所有。
+Provider logos belong to their respective owners and identify the selected storage service.
+https://github.com/Mystic-Stars/echo/blob/main/assets/providers/README.md
 
 
 ------------------------------------------------------------------------
 5. Rust crate
 ------------------------------------------------------------------------
-Echo 使用 Rust 编写，静态链接了下列开源 crate 及其依赖。除另有说明外，
-它们均采用 MIT 许可，或 MIT / Apache-2.0 双许可（Echo 选用 MIT 条款）。
-Apache-2.0 全文：https://www.apache.org/licenses/LICENSE-2.0
+以下列出部分直接依赖。完整的 Windows 普通依赖清单、版本、许可和项目地址见文末。
+The Windows dependency list with versions, declared licenses and repositories follows below.
+Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0
 
   windows-sys, windows    MIT OR Apache-2.0   Copyright (c) Microsoft Corporation
   rusqlite                MIT                 Copyright (c) The rusqlite developers
@@ -86,7 +78,9 @@ Apache-2.0 全文：https://www.apache.org/licenses/LICENSE-2.0
   chrono, chrono-tz       MIT OR Apache-2.0   Chrono contributors, Tom Meadows and contributors
   Rust 标准库             MIT OR Apache-2.0   Copyright (c) The Rust Project Developers
 
-Slint 的间接依赖以各自许可为准（多数为 MIT / Apache-2.0 / Zlib / BSD）。
+  suppaftp                MIT OR Apache-2.0   SuppaFTP contributors
+  aes, hmac, md-5, rsa,
+  sha1, sha2              MIT OR Apache-2.0   RustCrypto contributors
 
 Import source icons (MIT License)
   KeyStats 1.58   Copyright (c) 2026 pipizhu
@@ -115,3 +109,9 @@ IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
 CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+------------------------------------------------------------------------
+6. Windows 依赖 / Windows dependencies
+------------------------------------------------------------------------
+Crate and version | License (SPDX) | Repository

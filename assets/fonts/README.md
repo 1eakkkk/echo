@@ -1,6 +1,6 @@
 # 字体
 
-界面字体是 **HarmonyOS Sans**（DESIGN.md 第 2、12 节）。
+默认构建使用 Windows 的 **Microsoft YaHei UI**，可在「设置 → 外观与通用」中选择本机安装的其他字体。
 
 ## 现有
 
@@ -23,6 +23,5 @@
 | `HarmonyOS_Sans_SC_Medium.ttf` | 500 | 标题、按钮、侧边栏选中项 |
 | `HarmonyOS_Sans_SC_Bold.ttf` | 700 | 大数字、页面标题 |
 
-拉丁版的 `HarmonyOS_Sans_Medium.ttf` / `HarmonyOS_Sans_Bold.ttf` 可选（SC 版已包含拉丁字符，一般不需要）。
-重新编译后，[build.rs](../../crates/echo-ui/build.rs) 扫描并嵌入字体，[fonts.rs](../../crates/echo-ui/src/fonts.rs) 在启动时注册并检查字重。
-字重不齐时回退到系统的 Microsoft YaHei UI。回退只影响显示，不代表构建产物没有嵌入字体。
+[build.rs](../../crates/echo-ui/build.rs) 只在这三个 SC 文件齐全时嵌入它们。目录里的其他字体（包括现有的拉丁版 Regular）不会打包。
+[fonts.rs](../../crates/echo-ui/src/fonts.rs) 在启动时注册并核对字重。没有完整字体时使用 Microsoft YaHei UI。

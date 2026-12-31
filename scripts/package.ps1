@@ -40,7 +40,7 @@ Write-Host "    ISCC: $iscc"
 
 # ---- 3. release 构建
 Write-Host '==> cargo build --release' -ForegroundColor Cyan
-& cargo build --release -p echo-daemon -p echo-ui
+& cargo build --release --locked -p echo-daemon -p echo-ui
 if ($LASTEXITCODE -ne 0) {
     Write-Host "FAILED: cargo build (exit $LASTEXITCODE)" -ForegroundColor Red
     exit $LASTEXITCODE
@@ -57,6 +57,14 @@ foreach ($exe in $exes) {
 # ---- 4. 编译安装包（OutputDir 在 echo.iss 里写成 ..\dist）
 Write-Host '==> ISCC installer\echo.iss' -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'dist') | Out-Null
+# 由本次打包的锁文件生成普通依赖清单，避免手工维护间接依赖。
+$tree = & cargo tree --locked -p echo-daemon -p echo-ui --edges normal --prefix none --format '{p} | {l} | {r}'
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$deps = $tree | Where-Object { $_ -and $_ -notmatch '^echo-(core|sync|daemon|ui) ' } |
+    ForEach-Object { $_ -replace ' \(\*\)$', '' } | Sort-Object -Unique
+$notices = Get-Content -LiteralPath (Join-Path $root 'installer\THIRD-PARTY-NOTICES.txt') -Encoding UTF8
+($notices + $deps) | Set-Content -LiteralPath (Join-Path $root 'dist\THIRD-PARTY-NOTICES.txt') -Encoding UTF8
+
 & $iscc /Qp "/DAppVersion=$version" (Join-Path $root 'installer\echo.iss')
 if ($LASTEXITCODE -ne 0) {
     Write-Host "FAILED: ISCC (exit $LASTEXITCODE)" -ForegroundColor Red

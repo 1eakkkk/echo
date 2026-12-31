@@ -1,6 +1,6 @@
 //! 字体（S2）：把 `assets/fonts/` 里的字体编译进 exe，启动时注册到 Slint 共享的 fontique 字体集合。
 //!
-//! - build.rs 扫描 `assets/fonts/*.ttf|otf|ttc`，为每个文件生成一条 `include_bytes!`（`EMBEDDED_FONTS`）；
+//! - build.rs 只嵌入齐全的 SC 三个字重，不会把目录里的其他字体打包。
 //! - 注册接口：`slint::fontique_011::shared_collection().register_fonts(..)`（slint 1.18 的
 //!   `unstable-fontique-011` feature，注册后对整个进程的所有渲染器生效）；
 //! - **HarmonyOS Sans SC 的 Regular / Medium / Bold 三个字重都在**时用它，否则整套界面回退到
@@ -125,12 +125,15 @@ mod tests {
     }
 
     #[test]
-    fn embedded_table_matches_assets() {
-        // 至少包含仓库里现有的拉丁版 Regular
-        assert!(
-            EMBEDDED_FONTS
-                .iter()
-                .any(|(name, data)| name.ends_with(".ttf") && !data.is_empty())
-        );
+    fn embeds_only_complete_sc_family() {
+        let expected =
+            ["Regular", "Medium", "Bold"].map(|weight| format!("HarmonyOS_Sans_SC_{weight}.ttf"));
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+        if expected.iter().all(|name| dir.join(name).is_file()) {
+            let actual: Vec<_> = EMBEDDED_FONTS.iter().map(|(name, _)| *name).collect();
+            assert_eq!(actual, expected.each_ref().map(String::as_str));
+        } else {
+            assert!(EMBEDDED_FONTS.is_empty());
+        }
     }
 }
