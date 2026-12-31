@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PBT_APMSUSPEND, PostQuitMessage, SetTimer, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
-use crate::app::{Daemon, META_PAUSE, TIMER_UWP};
+use crate::app::{Daemon, META_PAUSE, TIMER_UWP, config_stamp};
 use crate::appinfo::{self, file_name};
 use crate::foreground::{self, Target};
 use crate::tray::{self, MenuModel, format_duration};
@@ -57,6 +57,11 @@ impl Daemon {
     }
 
     pub fn on_foreground(&mut self, hwnd: HWND) {
+        self.sync_config_if_changed();
+        self.apply_foreground(hwnd);
+    }
+
+    fn apply_foreground(&mut self, hwnd: HWND) {
         self.media_source = None;
         if !self.rec.is_recording() {
             self.stop_uwp_retry();
@@ -110,11 +115,21 @@ impl Daemon {
         }
     }
 
+    fn exclude_foreground(&mut self, now: i64) {
+        self.rec.set_foreground(None, now);
+        self.media_source = None;
+        self.input.reset();
+        self.gamepad.reset();
+    }
+
     fn set_app_path(&mut self, path: &str, now: i64) -> bool {
         let name = file_name(path);
         // 锁屏界面不算使用某个应用
-        if self.config.record.is_excluded(name) || name.eq_ignore_ascii_case("LockApp.exe") {
-            self.rec.set_foreground(None, now);
+        if self.config.record.is_excluded(name)
+            || self.config.record.is_excluded_path(path)
+            || name.eq_ignore_ascii_case("LockApp.exe")
+        {
+            self.exclude_foreground(now);
             return false;
         }
         let key = path.to_lowercase();
@@ -240,7 +255,16 @@ impl Daemon {
         }
     }
 
+    /// 配置先落盘，管道通知稍后到达。切换前台和定时检查时先核对版本。
+    pub(crate) fn sync_config_if_changed(&mut self) {
+        let stamp = config_stamp(&self.config_path);
+        if stamp.is_some() && stamp != self.config_stamp {
+            self.reload_config();
+        }
+    }
+
     pub fn reload_config(&mut self) {
+        let stamp = config_stamp(&self.config_path);
         let next = match Config::load(&self.config_path) {
             Ok(cfg) => cfg,
             Err(e) => {
@@ -248,7 +272,10 @@ impl Daemon {
                 return;
             }
         };
+        // 只有成功读到配置才更新戳记；读取失败时保留旧戳记，下次前台/计时器事件还会再试
+        self.config_stamp = stamp;
         let filter_changed = !self.config.record.same_app_filter(&next.record);
+        let paths_changed = self.config.record.excluded_paths != next.record.excluded_paths;
         if self.config.record.shortcuts != next.record.shortcuts {
             self.rec.set_shortcuts(&next.record.shortcuts);
         }
@@ -273,18 +300,28 @@ impl Daemon {
         }
         if filter_changed {
             self.sync_app_filter();
-            self.apps
-                .retain(|path, _| !self.config.record.is_excluded(file_name(path)));
-            self.rec.set_foreground(None, now_unix());
-            self.input.reset();
-            self.gamepad.reset();
+        }
+        if filter_changed || paths_changed {
+            let record = &self.config.record;
+            self.apps.retain(|path, _| {
+                !record.is_excluded(file_name(path)) && !record.is_excluded_path(path)
+            });
+            // 不影响当前应用的规则改动应保留原计时区间。原本没有计时的应用可能刚被允许。
+            if let Some(current) = self.rec.current_app() {
+                if !self.apps.values().any(|&id| id == current) {
+                    self.exclude_foreground(now_unix());
+                }
+            } else if self.rec.is_recording() {
+                self.apply_foreground(unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
+                });
+            }
         }
         self.rec.set_day_start(self.config.day_start());
         if reload_shortcuts {
             self.restore_shortcut_limit(now_unix());
         }
         self.scheduler.on_config(&self.config);
-        self.sync_foreground();
         self.refresh_tray(now_unix());
         echo_core::log_info!("已重新读取配置");
     }
@@ -556,6 +593,80 @@ mod tests {
                 .focus_secs_in(echo_core::model::TimeRange::new(0, 40)),
             20
         );
+    }
+
+    #[test]
+    fn folder_exclusion_overrides_allowed_name_before_registering_app() {
+        let mut d = test_daemon();
+        d.config.record.allowlist_enabled = true;
+        d.config.record.allowed_apps.push("game.exe".into());
+        d.config.record.excluded_paths.push(r"D:\Games".into());
+        let path = r"D:\Games\Arcade\game.exe";
+        assert!(!d.set_app_path(path, 5));
+        assert_eq!(d.db.find_app(path).unwrap(), None);
+        assert!(d.apps.is_empty());
+        d.apps.insert(r"d:\games2\game.exe".into(), 4);
+        assert!(d.set_app_path(r"D:\Games2\game.exe", 10));
+        assert_eq!(d.rec.current_app(), Some(4));
+    }
+
+    #[test]
+    fn reload_keeps_foreground_when_unrelated_folder_is_excluded() {
+        let dir = std::env::temp_dir().join(format!("echo-reload-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let cfg = Config::default();
+        cfg.save(&path).unwrap();
+        let mut d = Daemon::new(
+            std::ptr::null_mut(),
+            echo_core::Db::open_in_memory().unwrap(),
+            cfg,
+            path.clone(),
+            dir.join("echo.db"),
+        );
+        d.apps.insert(r"c:\work.exe".into(), 1);
+        d.apps.insert(r"d:\games\game.exe".into(), 2);
+        d.rec.set_foreground(Some(1), 100);
+
+        let mut next = d.config.clone();
+        next.record.excluded_paths = vec![r"D:\Games".into()];
+        next.save(&path).unwrap();
+        d.reload_config();
+
+        // 排除别的文件夹不应该打断当前应用正在计时的那段：
+        // 重载后仍然只有一段从 100 开始、还没结束的前台区间
+        let live = d.rec.live_delta(120);
+        assert_eq!(
+            live.focus.len(),
+            1,
+            "重载后不应切出新的区间：{:?}",
+            live.focus
+        );
+        let span = &live.focus[0];
+        assert_eq!(
+            (span.app_id, span.start_ts, span.end_ts),
+            (1, 100, 120),
+            "重载不应打断正在计时的区间"
+        );
+        assert_eq!(d.rec.current_app(), Some(1));
+        assert!(d.apps.contains_key(r"c:\work.exe"));
+        assert!(!d.apps.contains_key(r"d:\games\game.exe"));
+
+        // 保存后尚未收到 ReloadConfig，切窗之前就应按新规则停止计数。
+        next.record.excluded_paths.push(r"C:\".into());
+        next.save(&path).unwrap();
+        d.sync_config_if_changed();
+        assert_eq!(d.rec.current_app(), None);
+        assert!(!d.set_app_path(r"C:\work.exe", 130));
+        assert!(d.apps.is_empty());
+
+        // 错误的配置不能撤掉已生效的排除规则。
+        std::fs::write(&path, "[record").unwrap();
+        d.sync_config_if_changed();
+        assert!(!d.set_app_path(r"C:\work.exe", 140));
+        drop(d);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

@@ -250,7 +250,7 @@ export component SettingRow {
     in property <string> description;
     in property <bool> description-danger;
 
-    min-height: 64px;
+    min-height: max(64px, copy.preferred-height + 2 * Theme.space-8);
 
     HorizontalLayout {
         spacing: Theme.space-16;
@@ -258,7 +258,7 @@ export component SettingRow {
         padding-bottom: Theme.space-8;
         cross-axis-alignment: center;
 
-        VerticalLayout {
+        copy := VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
             spacing: 2px;

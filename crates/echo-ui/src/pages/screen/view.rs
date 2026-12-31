@@ -12,6 +12,7 @@ use time::Date;
 
 use super::charts::{self, Bar, HeatCell, LegendItem, Segment, SimpleBar, Tick};
 use super::period::{Mode, Period};
+use super::treemap::{self, TreemapBlock};
 
 /// 周视图堆叠柱里单独着色的应用数，其余合并为「其他」。
 pub const STACK_TOP_N: usize = 5;
@@ -75,6 +76,10 @@ pub struct ScreenView {
     pub heat_days: Vec<Option<Date>>,
     pub legend: Vec<LegendItem>,
     pub apps: Vec<AppRow>,
+    /// 时长拼图的分块（尚未按像素位置布局，位置由界面线程按拼图区域大小另算）
+    pub treemap: Vec<TreemapBlock>,
+    /// 当前期间的应用数量与时长占比
+    pub treemap_summary: String,
 }
 
 pub fn app_name(names: &HashMap<AppId, String>, id: AppId) -> String {
@@ -289,5 +294,7 @@ pub fn build(i: &Inputs) -> ScreenView {
             }
         })
         .collect();
+    v.treemap = treemap::blocks(&v.apps);
+    v.treemap_summary = treemap::summary(&v.apps, p.mode);
     v
 }

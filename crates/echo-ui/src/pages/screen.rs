@@ -10,6 +10,7 @@ mod data;
 mod detail;
 mod display;
 pub(super) mod period;
+mod treemap;
 mod view;
 
 /// 应用图标 PNG 解码器与主页共用同一份实现。
@@ -32,7 +33,7 @@ use time::Date;
 
 use self::period::{Mode, Period};
 use crate::app::AppCtx;
-use crate::{AppWindow, Page, ScreenAppRow, ScreenData, ScreenDetail};
+use crate::{AppWindow, Page, ScreenAppRow, ScreenData, ScreenDetail, ScreenTreemapBlock};
 
 mod convert;
 
@@ -54,7 +55,10 @@ struct ScreenState {
     /// 保留上次查询结果，用于增量更新图表、展开应用表和查日历对应的日期。
     view: RefCell<view::ScreenView>,
     apps: Rc<VecModel<ScreenAppRow>>,
+    treemap: Rc<VecModel<ScreenTreemapBlock>>,
     icons: RefCell<HashMap<AppId, Image>>,
+    /// 时长拼图区域的像素大小（由界面布局回报）
+    treemap_size: Cell<(f32, f32)>,
 }
 
 thread_local! {
@@ -77,13 +81,16 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         show_all: Cell::new(false),
         view: RefCell::default(),
         apps: Rc::default(),
+        treemap: Rc::default(),
         icons: RefCell::new(HashMap::new()),
+        treemap_size: Cell::new((0.0, 0.0)),
     });
     STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
     state.sync_header();
 
     let d = ui.global::<ScreenData>();
     d.set_apps(ModelRc::from(state.apps.clone()));
+    d.set_treemap(ModelRc::from(state.treemap.clone()));
     let w = Rc::downgrade(&state);
     let with = move |f: &dyn Fn(&Rc<ScreenState>)| {
         if let Some(s) = w.upgrade() {
@@ -119,6 +126,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         }
     });
     on!(on_open_app, |s, id| s.open_app(AppId::from(id)));
+    on!(on_treemap_resized, |s, w, h| s.resize_treemap(w, h));
     on!(on_edit_display, |s| s.edit_display());
     on!(on_cancel_display, |s| s.cancel_display());
     on!(on_save_display, |s| s.save_display());
@@ -304,6 +312,23 @@ impl ScreenState {
         d.set_show_all(self.show_all.get());
     }
 
+    /// 拼图区域尺寸变了：按新大小重新给每块排版。
+    fn resize_treemap(&self, w: f32, h: f32) {
+        let old = self.treemap_size.replace((w, h));
+        if old != (w, h) {
+            self.sync_treemap();
+        }
+    }
+
+    fn sync_treemap(&self) {
+        let view = self.view.borrow();
+        let (w, h) = self.treemap_size.get();
+        let rects = treemap::layout(&view.treemap, w, h);
+        let icons = self.icons.borrow();
+        let blocks = convert::treemap(&view.treemap, &rects, &icons);
+        super::sync_model(&self.treemap, blocks);
+    }
+
     fn apply(&self, out: data::Output) {
         {
             let mut icons = self.icons.borrow_mut();
@@ -328,6 +353,7 @@ impl ScreenState {
         }
         convert::apply_view(&d, &out.view, &self.view.borrow());
         self.view.replace(out.view);
+        self.sync_treemap();
         self.sync_rows();
         if let Some(det) = &out.detail
             && self.detail.get() == Some(det.app_id)

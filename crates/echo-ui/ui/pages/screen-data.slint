@@ -4,8 +4,10 @@
 import { TimelineSegment } from "../components/timeline.slint";
 import { ScreenTick, ScreenSimpleBar, ScreenBar, ScreenLegendItem } from "../components/screen-charts.slint";
 import { ScreenHeatCell, ScreenAppRow } from "../components/screen-calendar.slint";
+import { ScreenTreemapBlock } from "../components/screen-treemap.slint";
 
 export { ScreenTick, ScreenSimpleBar, ScreenBar, ScreenLegendItem, ScreenHeatCell, ScreenAppRow }
+export { ScreenTreemapBlock }
 export { ScreenBarSeg } from "../components/screen-charts.slint";
 
 /// 汇总里的一个小数字（日均 / 最长连续专注 / 最常用）。
@@ -82,6 +84,14 @@ export global ScreenData {
     in-out property <[ScreenTick]> y-ticks;
     in-out property <[ScreenHeatCell]> heat;
     in-out property <[ScreenLegendItem]> legend;
+
+    // ---------------------------------------------------------------- 时长拼图
+    /// 拼图块（含按拼图区域实际大小算好的像素位置）
+    in-out property <[ScreenTreemapBlock]> treemap;
+    /// 拼图的应用数量和前三名时长占比
+    in-out property <string> treemap-summary;
+    /// 拼图区域尺寸变化时由界面回报，Rust 据此重新计算每块的位置
+    callback treemap-resized(width: length, height: length);
 
     // ---------------------------------------------------------------- 应用表格 / 详情
     in-out property <[ScreenAppRow]> apps;

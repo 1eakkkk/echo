@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use echo_core::Db;
+use echo_core::config::same_folder;
 use echo_core::daytime::{self, TimeZone};
 use echo_core::import::ImportSummary;
 use echo_core::ipc::{PauseFor, Request, Response};
@@ -185,6 +186,9 @@ pub(crate) fn load_from_config(ui: &AppWindow, ctx: &AppCtx) {
     appearance::load(&data, &cfg.appearance);
     let r = &cfg.record;
     data.set_allowlist(r.allowlist_enabled);
+    data.set_excluded_paths(ModelRc::new(VecModel::from_iter(
+        r.excluded_paths.iter().map(|path| path.as_str().into()),
+    )));
     let zones = zone_options(r.time_zone().fixed.map(|offset| offset.0 / 60));
     let index = zones
         .iter()
@@ -270,6 +274,38 @@ fn setup_record(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         save_record(&ui, &c, |r| {
             r.app_list_mut()
                 .retain(|e| !e.trim().eq_ignore_ascii_case(exe.trim()));
+        });
+    });
+
+    // 排除路径：选择文件夹加入列表，列表里的每一项都能单独移除
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    data.on_add_excluded_path(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let dir = match choose(crate::window::hwnd(), Pick::Folder) {
+            Ok(Some(dir)) => dir,
+            Ok(None) => return,
+            Err(e) => {
+                echo_core::log_error!("选择要排除的文件夹失败：{e}");
+                return;
+            }
+        };
+        let path = dir.to_string_lossy().into_owned();
+        if c.config()
+            .record
+            .excluded_paths
+            .iter()
+            .any(|p| same_folder(p, &path))
+        {
+            return;
+        }
+        save_record(&ui, &c, |r| r.excluded_paths.push(path));
+    });
+
+    let (weak, c) = (ui.as_weak(), ctx.clone());
+    data.on_remove_excluded_path(move |path| {
+        let Some(ui) = weak.upgrade() else { return };
+        save_record(&ui, &c, |r| {
+            r.excluded_paths.retain(|p| !same_folder(p, path.as_str()));
         });
     });
 }

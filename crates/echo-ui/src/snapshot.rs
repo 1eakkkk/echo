@@ -155,12 +155,13 @@ fn parse(args: &[OsString]) -> Result<Args, String> {
 fn page_of(name: &str) -> Option<Page> {
     Some(match name {
         "home" => Page::Home,
-        "screen" => Page::Screen,
+        "screen" | "screen-treemap" | "screen-day" | "screen-month" => Page::Screen,
         "keyboard" => Page::Keyboard,
         "gamepad" => Page::Gamepad,
         "notifications" => Page::Notifications,
         "settings"
         | "settings-record"
+        | "settings-folders"
         | "settings-sync"
         | "settings-sync-edit"
         | "settings-sync-quark"
@@ -260,7 +261,7 @@ fn run(a: &Args) -> Result<(), String> {
         if page == Page::Settings {
             ui.global::<SettingsData>()
                 .set_section(match name.as_str() {
-                    "settings-record" => 1,
+                    "settings-record" | "settings-folders" => 1,
                     "settings-sync"
                     | "settings-sync-edit"
                     | "settings-sync-quark"
@@ -284,6 +285,20 @@ fn run(a: &Args) -> Result<(), String> {
         }
         pump(900);
         match name.as_str() {
+            "screen-day" => ui.global::<crate::ScreenData>().invoke_select_mode(0),
+            "screen-month" => ui.global::<crate::ScreenData>().invoke_select_mode(2),
+            "screen-treemap" | "settings-folders" => {
+                ui.window().take_snapshot().map_err(|e| e.to_string())?;
+                ui.window().dispatch_event(WindowEvent::PointerScrolled {
+                    position: slint::LogicalPosition::new(480., 310.),
+                    delta_x: 0.,
+                    delta_y: if name == "screen-treemap" {
+                        -500.
+                    } else {
+                        -10_000.
+                    },
+                });
+            }
             "settings-sync-edit" => {
                 ui.global::<SyncData>().invoke_sync_configure_provider(0);
             }
@@ -508,7 +523,9 @@ mod tests {
 
     // Slint 的事件代理只能注册一次，复用上面的离屏窗口和紧凑布局。
     fn verify_timeline_and_long_table(ui: &AppWindow, window: &MinimalSoftwareWindow) {
-        use crate::{HomeData, ScreenAppRow, ScreenData, TimelineSegment, TooltipState};
+        use crate::{
+            HomeData, ScreenAppRow, ScreenData, ScreenTreemapBlock, TimelineSegment, TooltipState,
+        };
         use slint::{Model, ModelRc, VecModel};
 
         let advance = |ms| {
@@ -614,6 +631,40 @@ mod tests {
         // 周六的长提示在右侧放不下，应贴着该列左边显示。
         check_tooltip(747., 394., 684);
         ui.global::<Theme>().set_dark(false);
+
+        // 由真实渲染位置命中拼图。同一行的「其他」不能触发应用详情。
+        window.set_size(LogicalSize::new(960., 1350.));
+        screen.set_treemap(VecModel::from_slice(&[
+            ScreenTreemapBlock {
+                app_id: 73,
+                name: "Editor".into(),
+                width: 320.,
+                height: 200.,
+                ..Default::default()
+            },
+            ScreenTreemapBlock {
+                other: true,
+                name: "其他".into(),
+                x: 325.,
+                width: 320.,
+                height: 200.,
+                ..Default::default()
+            },
+        ]));
+        advance(1);
+        advance(600);
+        let y = find_color(240).expect("时长拼图应绘制应用色块") + 80.;
+        for x in [240., 560.] {
+            let position = LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            window.dispatch_event(WindowEvent::PointerMoved { position });
+            window.dispatch_event(WindowEvent::PointerPressed { position, button });
+            window.dispatch_event(WindowEvent::PointerReleased { position, button });
+            assert_eq!(opened.get(), 73);
+        }
+        window.set_size(LogicalSize::new(960., 640.));
+        advance(600);
+        ui.window().take_snapshot().unwrap();
         window.dispatch_event(WindowEvent::PointerScrolled {
             position: LogicalPosition::new(480., 310.),
             delta_x: 0.,

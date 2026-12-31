@@ -56,6 +56,25 @@ fn preferences_and_first_sync() {
     data.invoke_set_accent(1);
     assert!(!theme.get_use_custom_accent());
 
+    assert!(ctx.update_record(|r| {
+        r.excluded_paths = vec![r"D:\Games".into(), r"\\server\private".into()];
+    }));
+    crate::pages::settings::load_from_config(&ui, &ctx);
+    assert_eq!(data.get_excluded_paths().row_count(), 2);
+    data.invoke_remove_excluded_path("d:/games/".into());
+    assert_eq!(data.get_excluded_paths().row_count(), 1);
+    assert_eq!(
+        data.get_excluded_paths().row_data(0).unwrap(),
+        r"\\server\private"
+    );
+    assert_eq!(
+        Config::load(&dir.join("config.toml"))
+            .unwrap()
+            .record
+            .excluded_paths,
+        [r"\\server\private"]
+    );
+
     assert!(!keyboard.get_capture_all_shortcuts());
     keyboard.invoke_set_capture_all_shortcuts(true);
     assert!(

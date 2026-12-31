@@ -1,7 +1,8 @@
 //! daemon 的全部状态，以及启动、定时 tick、落盘、托盘刷新。事件处理见 `events.rs`。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use echo_core::config::Config;
 use echo_core::daytime;
@@ -36,6 +37,13 @@ use crate::tz::Win32Tz;
 use crate::win::now_unix;
 use crate::{appinfo, idle, input};
 
+/// 配置文件的修改时间与大小；文件还不存在或读不到元数据时为 `None`。
+pub(crate) fn config_stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok().map(|time| (time, meta.len())))
+}
+
 pub const TIMER_TICK: usize = 1;
 pub const TIMER_UWP: usize = 2;
 pub const TIMER_GAMEPAD: usize = 3;
@@ -59,6 +67,8 @@ pub struct Daemon {
     pub db: Db,
     pub config: Config,
     pub config_path: PathBuf,
+    /// 上次读取配置文件时它的修改时间和大小；用来发现界面刚保存但 ReloadConfig 还没处理的新配置
+    pub(crate) config_stamp: Option<(SystemTime, u64)>,
     pub tz: daytime::ConfiguredTz<Win32Tz>,
     pub rec: Recorder,
     pub input: InputTracker,
@@ -99,6 +109,7 @@ impl Daemon {
         let mut sync_worker = SyncWorker::new(db_path);
         sync_worker.configure(hwnd, &config_path, &config.sync);
         rec.set_shortcut_capture_all(config.record.shortcut_capture_all);
+        let config_stamp = config_stamp(&config_path);
         Daemon {
             hwnd,
             own_pid: std::process::id(),
@@ -110,6 +121,7 @@ impl Daemon {
             },
             config,
             config_path,
+            config_stamp,
             input: InputTracker::default(),
             gamepad: GamepadTracker::default(),
             apps: HashMap::new(),
@@ -396,6 +408,8 @@ impl Daemon {
         if self.maintenance.is_some() && !self.finish_maintenance() {
             return;
         }
+        // 界面刚保存的配置如果还没等到 ReloadConfig，先在这里生效，避免按旧规则再记一个周期
+        self.sync_config_if_changed();
         if self.paused_until.is_some_and(|u| now >= u) {
             self.resume(now);
         }

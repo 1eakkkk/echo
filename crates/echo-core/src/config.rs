@@ -545,6 +545,8 @@ pub struct Record {
     /// 两份名单独立保存。白名单为空时不记录任何应用。
     pub allowlist_enabled: bool,
     pub allowed_apps: Vec<String>,
+    /// 不记录的文件夹：其中的程序及其子目录都不统计（只影响之后的记录，历史保留）
+    pub excluded_paths: Vec<String>,
 }
 
 impl Default for Record {
@@ -559,6 +561,7 @@ impl Default for Record {
             shortcut_capture_all: false,
             allowlist_enabled: false,
             allowed_apps: Vec::new(),
+            excluded_paths: Vec::new(),
         }
     }
 }
@@ -612,6 +615,41 @@ impl Record {
         self.app_list()
             .iter()
             .any(|e| e.trim().eq_ignore_ascii_case(exe_name.trim()))
+    }
+
+    /// 文件夹规则只过滤之后的采集，不修改历史记录或应用名单。
+    pub fn is_excluded_path(&self, exe_path: &str) -> bool {
+        if self.excluded_paths.is_empty() {
+            return false;
+        }
+        let path = folder_key(exe_path);
+        self.excluded_paths.iter().any(|dir| {
+            let dir = folder_key(dir);
+            !dir.is_empty()
+                && path
+                    .strip_prefix(&dir)
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+        })
+    }
+}
+
+/// 选择器保留原始大小写供显示，去重和采集使用相同的目录边界规则。
+pub fn same_folder(a: &str, b: &str) -> bool {
+    folder_key(a) == folder_key(b)
+}
+
+fn folder_key(s: &str) -> String {
+    let path = s
+        .trim()
+        .trim_end_matches(['\\', '/'])
+        .replace('/', "\\")
+        .to_lowercase();
+    if let Some(share) = path.strip_prefix(r"\\?\unc\") {
+        format!(r"\\{share}")
+    } else if let Some(drive) = path.strip_prefix(r"\\?\") {
+        drive.to_owned()
+    } else {
+        path
     }
 }
 
@@ -894,6 +932,7 @@ mod tests {
         assert_eq!(c.record.idle_minutes, 5);
         assert_eq!(c.record.idle_secs(), 300);
         assert!(c.record.excluded_apps.is_empty());
+        assert!(c.record.excluded_paths.is_empty());
         assert!(!c.record.allowlist_enabled);
         assert_eq!(c.record.time_zone().fixed, None);
         assert!(c.reminders.sedentary.enabled);
@@ -991,6 +1030,9 @@ mode = \"webdav_compat\"
         assert_eq!(c.record.idle_minutes, 5);
         assert!(c.record.is_excluded("keepass.EXE"));
         assert!(!c.record.is_excluded("code.exe"));
+        // 旧配置没有 excluded_paths：用空列表，不报错
+        assert!(c.record.excluded_paths.is_empty());
+        assert!(!c.record.is_excluded_path(r"C://Windows//notepad.exe"));
         assert!(c.reminders.late_night.enabled);
         assert_eq!(c.reminders.late_night.after, ClockTime::new(1, 15));
         assert_eq!(c.reminders.app_limits[0].minutes_per_day, 60);
@@ -1029,6 +1071,7 @@ mode = \"webdav_compat\"
         c.record.allowlist_enabled = true;
         c.record.allowed_apps.push("Code.exe".into());
         c.record.excluded_apps = vec!["a.exe".into()];
+        c.record.excluded_paths = vec![r"D:\Games".into()];
         c.reminders.app_limits.push(AppLimit {
             exe_name: "b.exe".into(),
             minutes_per_day: 90,
@@ -1053,6 +1096,43 @@ mode = \"webdav_compat\"
         );
         assert_eq!(Config::load_or_default(&path), Config::default());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn excluded_paths_match_folder_and_subdirectories() {
+        let r = Record {
+            excluded_paths: vec![
+                r"D:\Games".into(),
+                r"c:/tools/".into(),
+                r"\\SERVER\share\keep".into(),
+                "   ".into(),
+            ],
+            ..Record::default()
+        };
+        assert!(r.is_excluded_path(r"D:\Games\steam.exe"));
+        assert!(r.is_excluded_path(r"d:/games/Sub/Deep/game.EXE"));
+        assert!(r.is_excluded_path(r"c:\tools\app.exe"));
+        assert!(r.is_excluded_path(r"\\SERVER\share\keep\a\b.exe"));
+        // 目录边界：前缀相同但不在同一个文件夹里
+        assert!(!r.is_excluded_path(r"D:\Games2\steam.exe"));
+        assert!(!r.is_excluded_path(r"C:\ToolsOld\app.exe"));
+        assert!(!r.is_excluded_path(r"C:\Windows\notepad.exe"));
+        assert!(!r.is_excluded_path(""));
+
+        assert!(r.is_excluded_path(r"\\?\D:\Games\game.exe"));
+        assert!(r.is_excluded_path(r"\\?\UNC\Server\Share\keep\app.exe"));
+        assert!(same_folder(r"D:\Games", "d:/games/"));
+        assert!(same_folder(r"D:\Games\\", r"d:\games"));
+        assert!(!same_folder(r"D:\Games", r"D:\Games2"));
+
+        let mut r = Record {
+            excluded_paths: vec!["C:\\".into()],
+            ..Default::default()
+        };
+        assert!(r.is_excluded_path(r"c:\windows\notepad.exe"));
+        assert!(!r.is_excluded_path(r"D:\other\a.exe"));
+        r.excluded_paths = vec!["C:".into()];
+        assert!(r.is_excluded_path(r"C:\x\y.exe"));
     }
 
     #[test]

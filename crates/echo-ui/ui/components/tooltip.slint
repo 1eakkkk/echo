@@ -30,13 +30,15 @@ export global TooltipState {
 }
 
 /// 放在目标元素里面（铺满父元素，不参与布局）。`active` 为 true 持续 300ms 后显示。
-export component Tooltip {
-    width: 100%;
-    height: 100%;
-
+export component Tooltip inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     in property <bool> prefer-side;
+
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
 
     property <bool> want: root.active && root.text != "";
     property <bool> mine;
@@ -74,14 +76,15 @@ export component Tooltip {
 }
 
 /// 放在 AppWindow 的最后（最上层）。只绘制，不接收鼠标。
-export component TooltipLayer {
-    // 锚点使用窗口坐标，浮层也必须覆盖整个窗口。
-    width: 100%;
-    height: 100%;
-
+export component TooltipLayer inherits Rectangle {
     property <length> gap: 6px;
     property <length> margin: 8px;
     property <length> max-text-width: 280px;
+
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 100%;
 
     tip := Rectangle {
         property <length> right-x: TooltipState.anchor-x + TooltipState.anchor-width + root.gap;
@@ -94,10 +97,12 @@ export component TooltipLayer {
         property <length> target-y: self.beside ? TooltipState.anchor-y + (TooltipState.anchor-height - self.height) / 2
             : self.below + self.height + root.margin <= root.height ? self.below
             : TooltipState.anchor-y - root.gap - self.height;
+        property <length> max-x: max(root.margin, root.width - self.width - root.margin);
+        property <length> max-y: max(root.margin, root.height - self.height - root.margin);
         width: min(probe.preferred-width, root.max-text-width) + 2 * Theme.space-8;
         height: body.preferred-height;
-        x: clamp(self.target-x, root.margin, root.width - self.width - root.margin);
-        y: clamp(self.target-y, root.margin, root.height - self.height - root.margin);
+        x: clamp(self.target-x, root.margin, self.max-x);
+        y: clamp(self.target-y, root.margin, self.max-y);
 
         background: Theme.text;
         border-radius: Theme.radius-sm;

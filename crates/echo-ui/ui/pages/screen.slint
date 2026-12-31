@@ -1,12 +1,13 @@
 // 屏幕使用页（DESIGN.md 11.2）。数据和回调在 `ScreenData`（screen-data.slint），Rust 侧在
 // src/pages/screen.rs 的 `setup()` 里接线。部件在 screen-parts.slint / screen-detail.slint，
-// 图表组件在 components/screen-charts.slint / screen-calendar.slint。
+// 图表组件在 components/screen-charts.slint / screen-calendar.slint / screen-treemap.slint。
 
 import { Theme } from "../theme.slint";
 import { ScrollView, PageHeader, EmptyState } from "../components.slint";
 import { ScreenData } from "screen-data.slint";
 import {
-    ScreenHeaderControls, ScreenSummary, ScreenMainChart, ScreenAppTable, ScreenReports
+    ScreenHeaderControls, ScreenSummary, ScreenMainChart, ScreenTreemapCard, ScreenAppTable,
+    ScreenReports
 } from "screen-parts.slint";
 import { ScreenAppDetail } from "screen-detail.slint";
 import { ArchiveData, ArchivePanel } from "archive.slint";
@@ -45,6 +46,9 @@ export component ScreenPage {
             animated: root.active;
         }
         if root.show-list && ScreenData.has-data: ScreenMainChart {
+            grow: root.grow;
+        }
+        if root.show-list && ScreenData.has-data && ScreenData.treemap.length > 0: ScreenTreemapCard {
             grow: root.grow;
         }
         if root.show-list && ScreenData.has-data: ScreenAppTable {

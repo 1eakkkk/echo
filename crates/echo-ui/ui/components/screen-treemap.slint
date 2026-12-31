@@ -1,0 +1,152 @@
+// 屏幕使用页「时长拼图」：squarified treemap 的绘制。
+// 每块的位置和大小由 Rust 侧按拼图区域的实际尺寸算好（见 src/pages/screen/treemap.rs），
+// 这里只负责画色块、文字、悬停提示和点击。
+
+import { Theme } from "../theme.slint";
+import { Label, FocusRing, KeyboardFocus } from "basics.slint";
+
+/// 拼图里的一块。`x` / `y` / `width` / `height` 是相对拼图区域左上角的像素位置。
+export struct ScreenTreemapBlock {
+    app-id: int,
+    name: string,
+    compact-name: string,
+    duration: string,
+    percent: string,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    other: bool,
+    has-icon: bool,
+    icon: image,
+}
+
+/// 拼图区域：铺满父元素给定的宽高，尺寸变化时回调 `resized` 让 Rust 重新排版。
+export component ScreenTreemapCanvas inherits Rectangle {
+    in property <[ScreenTreemapBlock]> blocks;
+    in property <float> grow: 1;
+    property <int> highlighted: -1;
+    property <bool> has-highlight: highlighted >= 0 && highlighted < root.blocks.length;
+    out property <string> detail: has-highlight
+        ? root.blocks[highlighted].name + "  ·  " + root.blocks[highlighted].duration
+            + "  ·  " + root.blocks[highlighted].percent : "";
+    callback open(app-id: int);
+    callback resized(width: length, height: length);
+
+    function report-size() {
+        if (self.width > 0px && self.height > 0px) {
+            root.resized(self.width, self.height);
+        }
+    }
+    init => { root.report-size(); }
+    changed width => { root.report-size(); }
+    changed height => { root.report-size(); }
+
+    for b[i] in root.blocks: cell := Rectangle {
+        x: b.x;
+        y: b.y;
+        width: b.width;
+        height: b.height;
+        visible: b.width > 0px && b.height > 0px;
+        // 入场：按占比从大到小依次淡入
+        opacity: max(0, min(1, root.grow * 1.5 - i / max(1, root.blocks.length) * 0.5));
+
+        property <bool> active: ta.has-hover || focus.show-ring;
+        changed active => {
+            if (self.active) { root.highlighted = i; }
+            else if (root.highlighted == i) { root.highlighted = -1; }
+        }
+        property <length> available: self.width - 2 * Theme.space-8;
+        property <bool> show-name: self.available >= 3.5 * Theme.caption.size
+            && self.height >= Theme.body.line-height + 16px;
+        property <length> details-height: Theme.body.line-height + Theme.caption.line-height + 16px;
+        property <bool> show-meta: self.height >= details-height && self.available >= percent-probe.preferred-width;
+        property <bool> show-app-icon: b.has-icon && !b.other && self.width >= 38px
+            && self.height >= (self.show-name ? details-height + 38px : 38px);
+        property <string> full-meta: b.duration + " · " + b.percent;
+        // 用实际字体宽度选取能完整放下的文字，避免截断时长或只显示厂商名。
+        name-probe := Text { visible: false; text: b.name; font-size: Theme.body.size; font-weight: Theme.body-strong.weight; }
+        meta-probe := Text { visible: false; text: cell.full-meta; font-size: Theme.caption.size; }
+        time-probe := Text { visible: false; text: b.duration; font-size: Theme.caption.size; }
+        percent-probe := Text { visible: false; text: b.percent; font-size: Theme.caption.size; }
+        property <color> fill: b.other ? Theme.data-other : Theme.data-color(b.app-id);
+        property <color> ink: Theme.contrast-ink(self.fill);
+
+        accessible-role: button;
+        accessible-enabled: !b.other;
+        accessible-label: b.name + "，" + b.duration + "，" + b.percent;
+        accessible-action-default => {
+            if (!b.other) { root.open(b.app-id); }
+        }
+
+        ta := TouchArea {
+            mouse-cursor: b.other ? default : pointer;
+            clicked => {
+                if (!b.other) { root.open(b.app-id); }
+            }
+        }
+
+        Rectangle {
+            border-radius: cell.show-name ? Theme.radius-md : Theme.radius-sm;
+            background: !b.other && cell.active ? cell.fill.brighter(0.08) : cell.fill;
+            clip: true;
+            animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+
+            if cell.show-name: VerticalLayout {
+                x: Theme.space-8;
+                y: Theme.space-8;
+                width: cell.available;
+                spacing: 0;
+                alignment: start;
+
+                Label {
+                    text: cell.available >= name-probe.preferred-width || b.compact-name == ""
+                        ? b.name : b.compact-name;
+                    style: Theme.body-strong;
+                    color: cell.ink;
+                    horizontal-alignment: left;
+                    vertical-stretch: 0;
+                    overflow: elide;
+                }
+                if cell.show-meta: Label {
+                    text: cell.available >= meta-probe.preferred-width ? cell.full-meta
+                        : cell.available >= time-probe.preferred-width ? b.duration : b.percent;
+                    style: Theme.caption;
+                    color: cell.ink;
+                    horizontal-alignment: left;
+                    vertical-stretch: 0;
+                    overflow: elide;
+                }
+            }
+
+            if !cell.show-name && !cell.show-app-icon && cell.width >= percent-probe.preferred-width + 4px
+                && cell.height >= Theme.caption.line-height: Label {
+                text: b.percent;
+                style: Theme.caption;
+                color: cell.ink;
+                horizontal-alignment: center;
+            }
+            if cell.show-app-icon: Image {
+                x: cell.show-name ? Theme.space-8 : (parent.width - self.width) / 2;
+                y: cell.show-name ? parent.height - self.height - 10px : (parent.height - self.height) / 2;
+                width: 32px;
+                height: 32px;
+                source: b.icon;
+                image-fit: contain;
+                accessible-role: none;
+            }
+        }
+
+        // 键盘可达：「其他」不可点击，不进入 Tab 顺序；其余色块可用 Tab 聚焦、空格/回车打开
+        focus := KeyboardFocus {
+            enabled: !b.other && cell.visible;
+            activated => {
+                if (!b.other) { root.open(b.app-id); }
+            }
+        }
+        FocusRing {
+            show: focus.show-ring;
+            radius: cell.show-name ? Theme.radius-md : Theme.radius-sm;
+        }
+    }
+}

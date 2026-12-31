@@ -64,6 +64,10 @@ export global SettingsData {
     in property <[ListedApp]> listed;
     callback add-listed(exe: string);
     callback remove-listed(exe: string);
+    /// 排除的文件夹：其中的程序及其子目录都不统计
+    in property <[string]> excluded-paths;
+    callback add-excluded-path();
+    callback remove-excluded-path(path: string);
 
     // ---- 隐私与数据
     in property <bool> daemon-running;
@@ -450,12 +454,47 @@ export component SettingsPage {
                                         max-width: 200px;
                                         text: app.exe;
                                         style: Theme.caption;
-                                        color: Theme.text-3;
+                                        color: Theme.text-2;
                                     }
                                     Button {
                                         kind: ButtonKind.text;
                                         text: "移除";
                                         clicked => { SettingsData.remove-listed(app.exe); }
+                                    }
+                                }
+                            }
+                        }
+                        Divider { }
+                        SettingRow {
+                            title: "排除文件夹";
+                            description: "包含子文件夹，白名单中的应用也会排除。已有记录保留。";
+                            Button {
+                                text: "选择文件夹";
+                                icon: Icons.plus;
+                                clicked => { SettingsData.add-excluded-path(); }
+                            }
+                        }
+                        if SettingsData.excluded-paths.length > 0: VerticalLayout {
+                            padding-bottom: Theme.space-4;
+                            for folder in SettingsData.excluded-paths: Rectangle {
+                                height: max(40px, path-label.preferred-height + Theme.space-12);
+                                border-radius: Theme.radius-sm;
+                                background: path-ta.has-hover ? Theme.surface-2 : Theme.transparent;
+                                path-ta := TouchArea { }
+                                HorizontalLayout {
+                                    padding-left: Theme.space-12;
+                                    spacing: Theme.space-12;
+                                    cross-axis-alignment: center;
+                                    path-label := Label {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        wrap: char-wrap;
+                                        text: folder;
+                                    }
+                                    Button {
+                                        kind: ButtonKind.text;
+                                        text: "移除";
+                                        clicked => { SettingsData.remove-excluded-path(folder); }
                                     }
                                 }
                             }
