@@ -7,7 +7,10 @@ use std::collections::HashMap;
 
 use echo_core::daytime::{self, DayStart, TimeZone};
 use echo_core::ipc::LiveDelta;
-use echo_core::model::{AppId, FlushBatch, InputCounts, InputMinute, KeyHourCount, ShortcutCount};
+use echo_core::model::{
+    AppId, FlushBatch, GamepadButton, GamepadButtonHourCount, GamepadCounts, GamepadMinute,
+    InputCounts, InputMinute, KeyHourCount, ShortcutCount,
+};
 
 use echo_core::shortcuts::{Shortcut, format_combo, is_capturable};
 
@@ -29,6 +32,14 @@ struct MinuteBucket {
     mm: f64,
 }
 
+struct GamepadBucket {
+    minute_ts: i64,
+    app_id: AppId,
+    counts: GamepadCounts,
+    lstick_mm: f64,
+    rstick_mm: f64,
+}
+
 pub struct Counts {
     bucket: Option<MinuteBucket>,
     /// 取整后剩下的不足 1 毫米，带到下一个桶
@@ -42,6 +53,11 @@ pub struct Counts {
     day: (i64, i64),
     day_key: String,
     day_start: DayStart,
+    gp_bucket: Option<GamepadBucket>,
+    lstick_carry: f64,
+    rstick_carry: f64,
+    gp_buttons: [u32; GamepadButton::COUNT],
+    gp_hour: (i64, i64),
 }
 
 impl Counts {
@@ -57,6 +73,11 @@ impl Counts {
             day: (0, 0),
             day_key: String::new(),
             day_start,
+            gp_bucket: None,
+            lstick_carry: 0.0,
+            rstick_carry: 0.0,
+            gp_buttons: [0; GamepadButton::COUNT],
+            gp_hour: (0, 0),
         }
     }
 
@@ -163,6 +184,90 @@ impl Counts {
         self.bucket(out, app, now).mm += mm;
     }
 
+    pub fn add_gamepad_button(
+        &mut self,
+        out: &mut FlushBatch,
+        app: AppId,
+        button: GamepadButton,
+        now: i64,
+        tz: &dyn TimeZone,
+    ) {
+        let c = &mut self.gp_bucket(out, app, now).counts;
+        c.buttons += 1;
+        match button {
+            GamepadButton::LeftTrigger => c.lt_pulls += 1,
+            GamepadButton::RightTrigger => c.rt_pulls += 1,
+            _ => {}
+        }
+        if !(self.gp_hour.0 <= now && now < self.gp_hour.1) {
+            self.roll_gp_buttons(out);
+            let s = daytime::local_hour_floor(now, tz);
+            self.gp_hour = (s, s + 3600);
+        }
+        self.gp_buttons[usize::from(button.code())] += 1;
+    }
+
+    pub fn add_gamepad_stick_mm(
+        &mut self,
+        out: &mut FlushBatch,
+        app: AppId,
+        left_mm: f64,
+        right_mm: f64,
+        now: i64,
+    ) {
+        let b = self.gp_bucket(out, app, now);
+        b.lstick_mm += left_mm;
+        b.rstick_mm += right_mm;
+    }
+
+    fn gp_bucket(&mut self, out: &mut FlushBatch, app: AppId, now: i64) -> &mut GamepadBucket {
+        let m = daytime::minute_floor(now);
+        if !matches!(&self.gp_bucket, Some(b) if b.minute_ts == m && b.app_id == app) {
+            self.roll_gp_bucket(out);
+        }
+        self.gp_bucket.get_or_insert(GamepadBucket {
+            minute_ts: m,
+            app_id: app,
+            counts: GamepadCounts::default(),
+            lstick_mm: 0.0,
+            rstick_mm: 0.0,
+        })
+    }
+
+    fn roll_gp_bucket(&mut self, out: &mut FlushBatch) {
+        if let Some(b) = self.gp_bucket.take() {
+            let mut counts = b.counts;
+            let lt = b.lstick_mm + self.lstick_carry;
+            let lw = lt.floor();
+            self.lstick_carry = lt - lw;
+            counts.lstick_mm += lw as i64;
+            let rt = b.rstick_mm + self.rstick_carry;
+            let rw = rt.floor();
+            self.rstick_carry = rt - rw;
+            counts.rstick_mm += rw as i64;
+            if !counts.is_zero() {
+                out.gamepad_input.push(GamepadMinute {
+                    minute_ts: b.minute_ts,
+                    app_id: b.app_id,
+                    counts,
+                });
+            }
+        }
+    }
+
+    fn roll_gp_buttons(&mut self, out: &mut FlushBatch) {
+        for (btn, c) in self.gp_buttons.iter_mut().enumerate() {
+            if *c > 0 {
+                out.gamepad_button_hours.push(GamepadButtonHourCount {
+                    hour_ts: self.gp_hour.0,
+                    button: btn as u8,
+                    count: *c as i64,
+                });
+                *c = 0;
+            }
+        }
+    }
+
     fn bucket(&mut self, out: &mut FlushBatch, app: AppId, now: i64) -> &mut MinuteBucket {
         let m = daytime::minute_floor(now);
         if !matches!(&self.bucket, Some(b) if b.minute_ts == m && b.app_id == app) {
@@ -243,6 +348,8 @@ impl Counts {
         self.roll_bucket(out);
         self.roll_keys(out);
         self.roll_shortcuts(out);
+        self.roll_gp_bucket(out);
+        self.roll_gp_buttons(out);
     }
 
     /// 一天起点改了：旧的快捷键计数按旧逻辑日结算，下次按新起点重新划分。
@@ -260,7 +367,9 @@ impl Counts {
         self.roll_keys(out);
         self.roll_shortcuts(out);
         self.captured_shortcuts.clear();
+        self.roll_gp_buttons(out);
         self.hour = (0, 0);
+        self.gp_hour = (0, 0);
         self.day = (0, 0);
     }
 
@@ -273,11 +382,18 @@ impl Counts {
             *count = 0;
         }
         self.captured_shortcuts.clear();
+        self.gp_bucket = None;
+        self.lstick_carry = 0.0;
+        self.rstick_carry = 0.0;
+        self.gp_buttons = [0; GamepadButton::COUNT];
     }
 
     /// 当前分钟桶属于哪个应用。
-    pub fn app_id(&self) -> Option<AppId> {
-        self.bucket.as_ref().map(|b| b.app_id)
+    pub fn app_ids(&self) -> [Option<AppId>; 2] {
+        [
+            self.bucket.as_ref().map(|b| b.app_id),
+            self.gp_bucket.as_ref().map(|b| b.app_id),
+        ]
     }
 
     /// 分钟桶的 app_id 失效时换成新的（`None` 丢掉这个桶）。
@@ -285,6 +401,11 @@ impl Counts {
         match (self.bucket.as_mut(), new) {
             (Some(b), Some(n)) if b.app_id == old => b.app_id = n,
             (Some(b), None) if b.app_id == old => self.bucket = None,
+            _ => {}
+        }
+        match (self.gp_bucket.as_mut(), new) {
+            (Some(b), Some(n)) if b.app_id == old => b.app_id = n,
+            (Some(b), None) if b.app_id == old => self.gp_bucket = None,
             _ => {}
         }
     }
@@ -310,5 +431,24 @@ impl Counts {
             });
         }
         self.append_shortcuts(&mut d.shortcuts);
+        if let Some(b) = &self.gp_bucket {
+            let mut counts = b.counts;
+            counts.lstick_mm += (b.lstick_mm + self.lstick_carry).floor() as i64;
+            counts.rstick_mm += (b.rstick_mm + self.rstick_carry).floor() as i64;
+            if !counts.is_zero() {
+                d.gamepad_input.push(GamepadMinute {
+                    minute_ts: b.minute_ts,
+                    app_id: b.app_id,
+                    counts,
+                });
+            }
+        }
+        for (btn, &c) in self.gp_buttons.iter().enumerate().filter(|(_, c)| **c > 0) {
+            d.gamepad_button_hours.push(GamepadButtonHourCount {
+                hour_ts: self.gp_hour.0,
+                button: btn as u8,
+                count: c as i64,
+            });
+        }
     }
 }

@@ -60,7 +60,7 @@ export component ArchivePanel inherits Card {
                 width: min(60px,grid.width/grid.cols) - 4px; height:28px;
                 x:mod(i,grid.cols)*(self.width + 4px); y:floor(i/grid.cols)*32px;
                 border-radius:Theme.radius-xs;background:Theme.heat-color(day.level);
-                Label { text:day.label;style:Theme.caption;horizontal-alignment:center;color:day.level>=3?Theme.on-accent:Theme.text; }
+                Label { text:day.label;style:Theme.caption;horizontal-alignment:center;color:Theme.heat-ink(day.level); }
                 TouchArea {
                     changed has-hover=>{root.hover-detail=self.has-hover?day.detail:"";}
                     clicked=>{ ArchiveData.open-day(root.keyboard,i); }

@@ -11,8 +11,9 @@ use echo_core::stats::{self, KeyboardSummary, MouseSummary};
 use echo_core::{Db, stats::keyboard::to_heat};
 use time::Date;
 
-use super::view::{self, KeyboardView, Period};
+use super::view::{self, KeyboardView};
 use crate::ipc_client;
+use crate::pages::input_stats::{Period, period_days};
 use crate::pages::live::Stored;
 
 /// 一次刷新请求（界面线程发出）。
@@ -44,18 +45,6 @@ pub struct Worker {
 }
 
 use crate::clock::now_unix;
-
-/// 期间的首尾逻辑日（周从周一开始；周、月包含今天之后的日子，没有数据而已）。
-pub fn period_days(period: Period, today: Date) -> (Date, Date) {
-    match period {
-        Period::Today => (today, today),
-        Period::Week => {
-            let days = daytime::week_days(today);
-            (days[0], days[6])
-        }
-        Period::Month => daytime::month_bounds(today),
-    }
-}
 
 fn empty_summary(range: TimeRange) -> KeyboardSummary {
     KeyboardSummary {

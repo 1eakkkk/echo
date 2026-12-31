@@ -79,7 +79,7 @@ export component ScreenHeatCalendar {
                     text: c.day;
                     style: Theme.caption;
                     font-weight: c.today ? Theme.weight-semibold : Theme.weight-regular;
-                    color: c.level >= 3 ? Theme.on-accent : c.future ? Theme.text-3 : Theme.text-2;
+                    color: c.future ? Theme.text-3 : Theme.heat-ink(c.level);
                 }
 
                 Tooltip {

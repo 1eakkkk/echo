@@ -6,33 +6,7 @@ use echo_core::stats::{KeyboardSummary, heat_level};
 use time::Date;
 
 use super::layout::{self, Zone};
-
-/// 分段控件的三个期间（顺序与 `KeyboardData.period` 一致）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Period {
-    Today,
-    Week,
-    Month,
-}
-
-impl Period {
-    pub fn from_index(i: i32) -> Self {
-        match i {
-            1 => Period::Week,
-            2 => Period::Month,
-            _ => Period::Today,
-        }
-    }
-
-    /// 换算文案里替换「今天」的词
-    fn word(self) -> &'static str {
-        match self {
-            Period::Today => "今天",
-            Period::Week => "本周",
-            Period::Month => "这个月",
-        }
-    }
-}
+use crate::pages::input_stats::{HourView, Period, hourly_chart, percent, range_label, retime};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeyView {
@@ -51,13 +25,6 @@ pub struct ShortcutView {
     pub keys: Vec<String>,
     pub count: String,
     /// 相对第一名（0–1）
-    pub value: f32,
-    pub tip: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct HourView {
-    /// 相对最忙那个小时（0–1）
     pub value: f32,
     pub tip: String,
 }
@@ -99,31 +66,6 @@ pub struct KeyboardView {
     pub mouse: MouseView,
 }
 
-fn md(d: Date) -> String {
-    format!("{}月{}日", u8::from(d.month()), d.day())
-}
-
-pub fn range_label(period: Period, first: Date, last: Date) -> String {
-    match period {
-        Period::Today => format!("今天 · {}", md(first)),
-        Period::Week => format!("本周 · {} – {}", md(first), md(last)),
-        Period::Month => format!("{} 年 {} 月", first.year(), u8::from(first.month())),
-    }
-}
-
-/// 占比：一位小数（`3.2%`），太小时 `<0.1%`。
-pub fn percent(share: f64) -> String {
-    let p = share * 100.0;
-    if p <= 0.0 {
-        "0%".to_string()
-    } else if p < 0.1 {
-        "<0.1%".to_string()
-    } else {
-        let s = format!("{p:.1}");
-        format!("{}%", s.strip_suffix(".0").unwrap_or(&s))
-    }
-}
-
 /// 鼠标距离：< 1 km 用米（整数），否则公里（一位小数）。
 fn distance(mm: i64) -> (f32, i32, &'static str) {
     let m = mm.max(0) as f64 / 1000.0;
@@ -132,19 +74,6 @@ fn distance(mm: i64) -> (f32, i32, &'static str) {
     } else {
         ((m / 1000.0) as f32, 1, "km")
     }
-}
-
-/// 换算文案默认是按「今天」写的，周 / 月视图换成对应的词。
-fn retime(line: String, period: Period) -> String {
-    if period == Period::Today {
-        line
-    } else {
-        line.replacen("今天", period.word(), 1)
-    }
-}
-
-fn hour_range(h: usize) -> String {
-    format!("{h}:00–{}:00", h + 1)
 }
 
 pub fn build(
@@ -256,26 +185,7 @@ pub fn build(
         })
         .collect();
 
-    let hour_max = s.hourly.iter().copied().max().unwrap_or(0);
-    let hours = s
-        .hourly
-        .iter()
-        .enumerate()
-        .map(|(h, &n)| HourView {
-            value: if hour_max > 0 {
-                (n as f64 / hour_max as f64) as f32
-            } else {
-                0.0
-            },
-            tip: format!("{} · {} 次", hour_range(h), convert::format_count(n)),
-        })
-        .collect();
-    let peak_hour = if hour_max > 0 {
-        let h = s.hourly.iter().position(|&n| n == hour_max).unwrap_or(0);
-        format!("最忙 {}", hour_range(h))
-    } else {
-        String::new()
-    };
+    let (hours, peak_hour) = hourly_chart(&s.hourly);
 
     let m = &s.mouse;
     let (dist, dist_dec, dist_unit) = distance(m.mouse_mm);

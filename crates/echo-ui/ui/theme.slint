@@ -181,6 +181,14 @@ export global Theme {
         level <= 0 ? surface-2 : level >= 4 ? accent : accent.mix(surface-2, 0.25 * level)
     }
 
+    /// 根据实际的键帽底色选字色。不同配色下中间档位的明度差别很大。
+    pure callback contrast-ink(color) -> color;
+    property <[color]> heat-inks: [text-2, contrast-ink(heat-color(1)), contrast-ink(heat-color(2)),
+        contrast-ink(heat-color(3)), contrast-ink(heat-color(4))];
+    public pure function heat-ink(level: int) -> color {
+        heat-inks[clamp(level, 0, 4)]
+    }
+
     // ------------------------------------------------------------ 1.4 状态色
 
     out property <color> success: dark ? #4CC08A : #2E9E6E;

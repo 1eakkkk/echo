@@ -56,6 +56,27 @@ impl Rng {
         }
         (mean * self.range(0.5, 1.5) + self.f()).floor() as i64
     }
+    /// 按累计权重分配整数次数，保证分布总和与分钟统计完全一致。
+    fn distribute<T: Copy>(&mut self, total: i64, profile: &[(T, f64)]) -> Vec<(T, i64)> {
+        let weights: Vec<_> = profile
+            .iter()
+            .map(|&(key, w)| (key, w * self.range(0.85, 1.15)))
+            .collect();
+        let sum: f64 = weights.iter().map(|(_, w)| w).sum();
+        let mut cumulative = 0.0;
+        let mut assigned = 0;
+        weights
+            .into_iter()
+            .map(|(key, weight)| {
+                cumulative += weight;
+                let target = (total as f64 * cumulative / sum).round() as i64;
+                let count = target - assigned;
+                assigned = target;
+                (key, count)
+            })
+            .collect()
+    }
+
     fn pick<'a, T>(&mut self, items: &'a [(T, f64)]) -> &'a T {
         let total: f64 = items.iter().map(|(_, w)| w).sum();
         let mut x = self.f() * total;
@@ -587,7 +608,9 @@ impl Gen<'_> {
         };
         let mut batch = FlushBatch::default();
         // (小时, 类型) → 按键数，最后再按类型的键码分布拆开
-        let mut hour_keys: HashMap<(i64, Kind), f64> = HashMap::new();
+        let mut hour_keys: HashMap<(i64, Kind), i64> = HashMap::new();
+        // 小时 → 手柄按键数（游戏时段模拟手柄游玩）
+        let mut hour_gamepad: HashMap<i64, (i64, i64, i64)> = HashMap::new();
         // 用来算快捷键：每类应用的分钟数、切换次数
         let mut kind_mins: HashMap<Kind, f64> = HashMap::new();
         let mut switches = 0i64;
@@ -645,7 +668,15 @@ impl Gen<'_> {
                 switches += 1;
                 *kind_mins.entry(def.kind).or_default() += (end - t) as f64 / 60.0;
                 self.stats.focus_secs += end - t;
-                self.input(&mut batch, &mut hour_keys, app_id, def.kind, t, end);
+                self.input(
+                    &mut batch,
+                    &mut hour_keys,
+                    &mut hour_gamepad,
+                    app_id,
+                    def.kind,
+                    t,
+                    end,
+                );
                 t = end;
             }
         }
@@ -656,14 +687,58 @@ impl Gen<'_> {
         // 按小时拆键码
         for ((hour_ts, kind), keys) in hour_keys {
             let profile = &self.profiles[&kind];
-            for &(vk, w) in profile {
-                let n = (keys * w * self.rng.range(0.85, 1.15)).round() as i64;
+            for (vk, n) in self.rng.distribute(keys, profile) {
                 if n > 0 {
                     batch.key_hours.push(KeyHourCount {
                         hour_ts,
                         vk: u16::from(vk),
                         count: n,
                     });
+                }
+            }
+        }
+
+        // 按小时拆手柄按键分布（动作/RPG 游戏典型权重，LT/RT 直接沿用扳机拉动数）
+        const GP_PROFILE: &[(GamepadButton, f64)] = &[
+            (GamepadButton::South, 0.25),
+            (GamepadButton::East, 0.16),
+            (GamepadButton::West, 0.17),
+            (GamepadButton::North, 0.11),
+            (GamepadButton::RightShoulder, 0.08),
+            (GamepadButton::LeftShoulder, 0.06),
+            (GamepadButton::DpadUp, 0.025),
+            (GamepadButton::DpadDown, 0.025),
+            (GamepadButton::DpadLeft, 0.025),
+            (GamepadButton::DpadRight, 0.025),
+            (GamepadButton::LeftThumb, 0.03),
+            (GamepadButton::RightThumb, 0.02),
+            (GamepadButton::Start, 0.012),
+            (GamepadButton::Back, 0.008),
+        ];
+        for (hour_ts, (non_trigger, lt, rt)) in hour_gamepad {
+            if lt > 0 {
+                batch.gamepad_button_hours.push(GamepadButtonHourCount {
+                    hour_ts,
+                    button: GamepadButton::LeftTrigger.code(),
+                    count: lt,
+                });
+            }
+            if rt > 0 {
+                batch.gamepad_button_hours.push(GamepadButtonHourCount {
+                    hour_ts,
+                    button: GamepadButton::RightTrigger.code(),
+                    count: rt,
+                });
+            }
+            if non_trigger > 0 {
+                for (btn, n) in self.rng.distribute(non_trigger, GP_PROFILE) {
+                    if n > 0 {
+                        batch.gamepad_button_hours.push(GamepadButtonHourCount {
+                            hour_ts,
+                            button: btn.code(),
+                            count: n,
+                        });
+                    }
                 }
             }
         }
@@ -727,17 +802,20 @@ impl Gen<'_> {
         Ok(())
     }
 
-    /// `[s, e)` 这段前台时间按分钟生成键鼠计数。
+    /// `[s, e)` 这段前台时间按分钟生成键鼠（及游戏时的手柄）计数。
+    #[allow(clippy::too_many_arguments)]
     fn input(
         &mut self,
         batch: &mut FlushBatch,
-        hour_keys: &mut HashMap<(i64, Kind), f64>,
+        hour_keys: &mut HashMap<(i64, Kind), i64>,
+        hour_gamepad: &mut HashMap<i64, (i64, i64, i64)>,
         app_id: AppId,
         kind: Kind,
         s: i64,
         e: i64,
     ) {
         let r = kind.rates();
+        let use_gamepad = kind == Kind::Game && self.rng.chance(0.75);
         let mut m = daytime::minute_floor(s);
         while m < e {
             let frac = (e.min(m + 60) - s.max(m)) as f64 / 60.0;
@@ -760,12 +838,37 @@ impl Gen<'_> {
                 self.stats.keys += counts.keys;
                 *hour_keys
                     .entry((daytime::local_hour_floor(m, &self.tz), kind))
-                    .or_default() += counts.keys as f64;
+                    .or_default() += counts.keys;
                 batch.input.push(InputMinute {
                     minute_ts: m,
                     app_id,
                     counts,
                 });
+            }
+            if use_gamepad {
+                let non_trigger = self.rng.count(52.0 * k);
+                let lt = self.rng.count(7.0 * k);
+                let rt = self.rng.count(14.0 * k);
+                let gp = GamepadCounts {
+                    buttons: non_trigger + lt + rt,
+                    lstick_mm: self.rng.count(680.0 * k),
+                    rstick_mm: self.rng.count(390.0 * k),
+                    lt_pulls: lt,
+                    rt_pulls: rt,
+                };
+                if !gp.is_zero() {
+                    let entry = hour_gamepad
+                        .entry(daytime::local_hour_floor(m, &self.tz))
+                        .or_default();
+                    entry.0 += non_trigger;
+                    entry.1 += lt;
+                    entry.2 += rt;
+                    batch.gamepad_input.push(GamepadMinute {
+                        minute_ts: m,
+                        app_id,
+                        counts: gp,
+                    });
+                }
             }
             m += 60;
         }

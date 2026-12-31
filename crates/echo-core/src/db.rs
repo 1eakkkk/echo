@@ -168,6 +168,26 @@ CREATE TABLE sync_shortcut (
 ) WITHOUT ROWID;
 CREATE INDEX idx_sync_shortcut_day ON sync_shortcut(day);
 "#,
+    // v5：手柄统计（分钟 × 应用汇总 + 小时 × 按键分布，无顺序）
+    r#"
+CREATE TABLE gamepad_minute (
+  minute_ts INTEGER NOT NULL,
+  app_id    INTEGER NOT NULL,
+  buttons   INTEGER NOT NULL DEFAULT 0,
+  lstick_mm INTEGER NOT NULL DEFAULT 0,
+  rstick_mm INTEGER NOT NULL DEFAULT 0,
+  lt_pulls  INTEGER NOT NULL DEFAULT 0,
+  rt_pulls  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (minute_ts, app_id)
+) WITHOUT ROWID;
+
+CREATE TABLE gamepad_button_hour (
+  hour_ts INTEGER NOT NULL,
+  button  INTEGER NOT NULL,
+  count   INTEGER NOT NULL,
+  PRIMARY KEY (hour_ts, button)
+) WITHOUT ROWID;
+"#,
 ];
 
 #[derive(Debug)]
@@ -505,6 +525,39 @@ impl Db {
             }
         }
         {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO gamepad_minute(minute_ts, app_id, buttons, lstick_mm, rstick_mm, lt_pulls, rt_pulls)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(minute_ts, app_id) DO UPDATE SET
+                   buttons = buttons + excluded.buttons,
+                   lstick_mm = lstick_mm + excluded.lstick_mm,
+                   rstick_mm = rstick_mm + excluded.rstick_mm,
+                   lt_pulls = lt_pulls + excluded.lt_pulls,
+                   rt_pulls = rt_pulls + excluded.rt_pulls",
+            )?;
+            for m in batch.gamepad_input.iter().filter(|m| !m.counts.is_zero()) {
+                let c = &m.counts;
+                stmt.execute(params![
+                    m.minute_ts,
+                    m.app_id,
+                    c.buttons,
+                    c.lstick_mm,
+                    c.rstick_mm,
+                    c.lt_pulls,
+                    c.rt_pulls
+                ])?;
+            }
+        }
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO gamepad_button_hour(hour_ts, button, count) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(hour_ts, button) DO UPDATE SET count = count + excluded.count",
+            )?;
+            for b in batch.gamepad_button_hours.iter().filter(|b| b.count != 0) {
+                stmt.execute(params![b.hour_ts, b.button, b.count])?;
+            }
+        }
+        {
             let mut stmt = tx.prepare_cached("INSERT INTO sys_event(ts, kind) VALUES (?1, ?2)")?;
             for e in &batch.sys_events {
                 stmt.execute(params![e.ts, e.kind as i64])?;
@@ -646,6 +699,46 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap()
+    }
+
+    #[test]
+    fn upgrades_native_and_synced_history_before_adding_gamepad_tables() {
+        for from in [3, 4] {
+            let conn = Connection::open_in_memory().unwrap();
+            conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+                .unwrap();
+            for sql in &MIGRATIONS[..from] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.execute(
+                "INSERT INTO meta VALUES ('schema_version', ?1)",
+                [from.to_string()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO shortcut_day VALUES ('2026-01-01', 'Ctrl+S', 9)",
+                [],
+            )
+            .unwrap();
+            if from == 4 {
+                conn.execute("INSERT INTO sync_device VALUES ('other', 123)", [])
+                    .unwrap();
+            }
+            let mut db = Db::setup(conn).unwrap();
+            db.migrate().unwrap();
+            assert_eq!(db.schema_version().unwrap(), SCHEMA_VERSION);
+            assert_eq!(db.local_shortcuts("2026-01-01").unwrap(), ["Ctrl+S"]);
+            let count = |table: &str| {
+                db.conn()
+                    .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| {
+                        r.get::<_, i64>(0)
+                    })
+                    .unwrap()
+            };
+            assert_eq!(count("sync_device"), i64::from(from == 4));
+            assert_eq!(count("gamepad_minute"), 0);
+            assert_eq!(count("gamepad_button_hour"), 0);
+        }
     }
 
     #[test]

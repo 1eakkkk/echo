@@ -6,9 +6,10 @@ use echo_core::stats::keyboard::to_heat;
 use echo_core::stats::{KeyboardSummary, MouseSummary};
 use time::macros::date;
 
-use super::data::{merge_delta, period_days};
+use super::data::merge_delta;
 use super::layout::spec;
-use super::view::{Period, build, percent, range_label};
+use super::view::build;
+use crate::pages::input_stats::{Period, percent, period_days, range_label};
 
 fn summary(keys: &[(u16, i64)]) -> KeyboardSummary {
     let mut hourly = [0; 24];
@@ -238,6 +239,7 @@ fn live_delta_is_merged() {
                 count: 9,
             },
         ],
+        ..Default::default()
     };
     let day = date!(1970 - 01 - 01);
     merge_delta(&mut s, &d, day, day, &tz);

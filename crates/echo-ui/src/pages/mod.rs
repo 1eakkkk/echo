@@ -13,7 +13,9 @@ use crate::app::AppCtx;
 pub mod achievement;
 mod app_picker;
 pub(crate) mod archive;
+pub mod gamepad;
 pub mod home;
+mod input_stats;
 pub mod keyboard;
 mod live;
 pub mod notifications;
@@ -29,6 +31,7 @@ pub fn setup_all(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     home::setup(ui, ctx);
     screen::setup(ui, ctx);
     keyboard::setup(ui, ctx);
+    gamepad::setup(ui, ctx);
     notifications::setup(ui, ctx);
     settings::setup(ui, ctx);
     report::setup(ui, ctx);

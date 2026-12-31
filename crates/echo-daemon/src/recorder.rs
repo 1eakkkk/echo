@@ -6,7 +6,8 @@
 use echo_core::daytime::{DayStart, TimeZone};
 use echo_core::ipc::LiveDelta;
 use echo_core::model::{
-    AppId, FlushBatch, FocusSpan, PresenceSpan, PresenceState, SysEvent, SysEventKind,
+    AppId, FlushBatch, FocusSpan, GamepadButton, PresenceSpan, PresenceState, SysEvent,
+    SysEventKind,
 };
 
 use crate::counts::{Button, Counts};
@@ -37,6 +38,8 @@ impl Recorder {
         pending.input.reserve(128);
         pending.key_hours.reserve(256);
         pending.shortcuts.reserve(32);
+        pending.gamepad_input.reserve(64);
+        pending.gamepad_button_hours.reserve(64);
         pending.sys_events.reserve(8);
         Recorder {
             pending,
@@ -274,7 +277,13 @@ impl Recorder {
 
     pub fn pending_len(&self) -> usize {
         let p = &self.pending;
-        p.focus.len() + p.presence.len() + p.input.len() + p.key_hours.len() + p.shortcuts.len()
+        p.focus.len()
+            + p.presence.len()
+            + p.input.len()
+            + p.key_hours.len()
+            + p.shortcuts.len()
+            + p.gamepad_input.len()
+            + p.gamepad_button_hours.len()
     }
 
     pub fn clear_pending(&mut self) {
@@ -305,6 +314,20 @@ impl Recorder {
     pub fn add_mouse_mm(&mut self, mm: f64, now: i64) {
         if let Some(app) = self.current_app() {
             self.counts.add_mouse_mm(&mut self.pending, app, mm, now);
+        }
+    }
+
+    pub fn add_gamepad_button(&mut self, button: GamepadButton, now: i64, tz: &dyn TimeZone) {
+        if let Some(app) = self.current_app() {
+            self.counts
+                .add_gamepad_button(&mut self.pending, app, button, now, tz);
+        }
+    }
+
+    pub fn add_gamepad_stick_mm(&mut self, left_mm: f64, right_mm: f64, now: i64) {
+        if let Some(app) = self.current_app() {
+            self.counts
+                .add_gamepad_stick_mm(&mut self.pending, app, left_mm, right_mm, now);
         }
     }
 
@@ -359,7 +382,8 @@ impl Recorder {
             .map(|f| f.app_id)
             .chain(self.tentative.iter().map(|f| f.app_id))
             .chain(p.input.iter().map(|m| m.app_id))
-            .chain(self.counts.app_id())
+            .chain(p.gamepad_input.iter().map(|m| m.app_id))
+            .chain(self.counts.app_ids().into_iter().flatten())
             .chain(self.focus.map(|f| f.0))
             .chain(self.fg_app)
             .collect();
@@ -382,11 +406,16 @@ impl Recorder {
                     .iter_mut()
                     .filter(|m| m.app_id == old)
                     .for_each(|m| m.app_id = n);
+                p.gamepad_input
+                    .iter_mut()
+                    .filter(|m| m.app_id == old)
+                    .for_each(|m| m.app_id = n);
             }
             None => {
                 self.tentative.retain(|f| f.app_id != old);
                 p.focus.retain(|f| f.app_id != old);
                 p.input.retain(|m| m.app_id != old);
+                p.gamepad_input.retain(|m| m.app_id != old);
             }
         }
         self.counts.remap_app(old, new);
@@ -411,6 +440,8 @@ impl Recorder {
             input: p.input.clone(),
             key_hours: p.key_hours.clone(),
             shortcuts: p.shortcuts.clone(),
+            gamepad_input: p.gamepad_input.clone(),
+            gamepad_button_hours: p.gamepad_button_hours.clone(),
         };
         d.focus.extend_from_slice(&self.tentative);
         if let Some((app_id, s)) = self.focus

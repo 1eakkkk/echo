@@ -113,6 +113,14 @@ pub fn pick_color_dialog(initial: (u8, u8, u8)) -> Option<(u8, u8, u8)> {
 
 /// 将外观配置中的强调色（预设或自定义）、字体家族与文字大小同步到任意窗口的 `Theme` 全局。
 pub fn apply_appearance(theme: &Theme<'_>, appearance: &Appearance) {
+    theme.on_contrast_ink(|bg| {
+        let v = if needs_dark_text((bg.red(), bg.green(), bg.blue())) {
+            0
+        } else {
+            255
+        };
+        Color::from_rgb_u8(v, v, v)
+    });
     theme.set_accent_preset(appearance.accent.index() as i32);
     let custom = appearance
         .custom_accent

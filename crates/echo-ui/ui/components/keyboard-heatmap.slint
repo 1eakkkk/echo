@@ -2,7 +2,7 @@
 //
 // 键的位置和尺寸以 u（一个标准键宽）为单位，由 Rust 的静态布局表给出（src/pages/keyboard/layout.rs）；
 // 这里按可用宽度算出 1u 的像素，键之间留 4px 缝。可用宽度放不下小键盘时隐藏小键盘。
-// 颜色从 surface-2 到 accent 分 5 档（Theme.heat-color），档位高时字用 on-accent。
+// 颜色从 surface-2 到 accent 分 5 档（Theme.heat-color），按每档底色计算文字对比度。
 
 import { Theme } from "../theme.slint";
 import { Label } from "basics.slint";
@@ -96,9 +96,7 @@ export component KeyboardHeatmap inherits Rectangle {
                 text: key.label == "Backspace" && self.width < 6 * Theme.caption.size ? "Bksp" : key.label;
                 font-size: key.w <= 1 && self.width < 40px ? 10px : Theme.caption.size;
                 font-weight: Theme.weight-semibold;
-                color: cap.parent-level >= 3 ? Theme.on-accent
-                    : cap.parent-level == 0 ? Theme.text-2
-                    : Theme.text;
+                color: Theme.heat-ink(cap.parent-level);
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 overflow: elide;

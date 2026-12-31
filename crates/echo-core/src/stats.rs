@@ -5,6 +5,7 @@
 //! - 结果再用 [`crate::ipc::LiveDelta`] 合并 daemon 内存里尚未落盘的部分。
 
 pub mod app_detail;
+pub mod gamepad;
 pub mod keyboard;
 pub mod period;
 pub mod together;
@@ -13,6 +14,10 @@ pub mod together;
 mod ext_tests;
 
 pub use app_detail::{AppDetail, FocusStreak, app_detail, longest_focus};
+pub use gamepad::{
+    GamepadAppUsage, GamepadButtonHeat, GamepadSummary, gamepad_button_counts,
+    gamepad_buttons_by_local_hour, gamepad_by_app, gamepad_summary, gamepad_totals, to_button_heat,
+};
 pub use keyboard::{
     KeyHeat, KeyboardSummary, MouseSummary, key_heatmap, keyboard_summary, mouse_summary,
     top_shortcuts, vk_name,

@@ -110,6 +110,7 @@ fn seed_source() -> Db {
                     kind: SysEventKind::Lock,
                 },
             ],
+            ..Default::default()
         },
     );
     db.mark_ritual("2026-12-11", "morning").unwrap();
@@ -127,6 +128,63 @@ fn seed_source() -> Db {
         .unwrap();
     db.meta_set("installed_at", "111").unwrap();
     db
+}
+
+#[test]
+fn gamepad_export_roundtrips_without_double_counting() {
+    let mut source = seed_source();
+    let game = r"C:\Apps\game.exe";
+    let counts = GamepadCounts {
+        buttons: 7,
+        lstick_mm: 320,
+        rstick_mm: 126,
+        lt_pulls: 2,
+        rt_pulls: 0,
+    };
+    let app_id = source.find_app(game).unwrap().unwrap();
+    write(
+        &mut source,
+        FlushBatch {
+            gamepad_input: vec![GamepadMinute {
+                minute_ts: 3600,
+                app_id,
+                counts,
+            }],
+            gamepad_button_hours: vec![
+                GamepadButtonHourCount {
+                    hour_ts: 3600,
+                    button: GamepadButton::South.code(),
+                    count: 5,
+                },
+                GamepadButtonHourCount {
+                    hour_ts: 3600,
+                    button: GamepadButton::LeftTrigger.code(),
+                    count: 2,
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    let value = export_json_value(source.conn(), 42).unwrap();
+    let target = Db::open_in_memory().unwrap();
+    let first = import_json(target.conn(), &value).unwrap();
+    assert_eq!(first.gamepad_minutes, 1);
+    assert_eq!(first.gamepad_button_hours, 2);
+    let second = import_json(target.conn(), &value).unwrap();
+    assert_eq!(second.gamepad_minutes, 0);
+    assert_eq!(second.gamepad_button_hours, 0);
+    let range = TimeRange::new(3600, 7200);
+    let apps = crate::stats::gamepad_by_app(target.conn(), range).unwrap();
+    assert_eq!(apps.len(), 1);
+    assert_eq!(apps[0].app_id, target.find_app(game).unwrap().unwrap());
+    assert_eq!(apps[0].counts, counts);
+    assert_eq!(
+        crate::stats::gamepad_button_counts(target.conn(), range).unwrap(),
+        vec![
+            (GamepadButton::South.code(), 5),
+            (GamepadButton::LeftTrigger.code(), 2)
+        ]
+    );
 }
 
 #[test]

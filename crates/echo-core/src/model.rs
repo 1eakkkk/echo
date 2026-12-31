@@ -138,6 +138,135 @@ pub struct InputCounts {
     pub mouse_mm: i64,
 }
 
+/// 标准手柄逻辑按键（0–15，无顺序，与厂商键帽印刷解耦）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[repr(u8)]
+pub enum GamepadButton {
+    /// 南键：Xbox A / PlayStation × / Switch B
+    South = 0,
+    /// 东键：Xbox B / PlayStation ○ / Switch A
+    East = 1,
+    /// 西键：Xbox X / PlayStation □ / Switch Y
+    West = 2,
+    /// 北键：Xbox Y / PlayStation △ / Switch X
+    North = 3,
+    /// 左肩键：LB / L1 / L
+    LeftShoulder = 4,
+    /// 右肩键：RB / R1 / R
+    RightShoulder = 5,
+    /// 左扳机：LT / L2 / ZL
+    LeftTrigger = 6,
+    /// 右扳机：RT / R2 / ZR
+    RightTrigger = 7,
+    /// 视图 / 返回：View / Create / -
+    Back = 8,
+    /// 菜单 / 开始：Menu / Options / +
+    Start = 9,
+    /// 左摇杆按下：LS / L3
+    LeftThumb = 10,
+    /// 右摇杆按下：RS / R3
+    RightThumb = 11,
+    /// 十字键上
+    DpadUp = 12,
+    /// 十字键下
+    DpadDown = 13,
+    /// 十字键左
+    DpadLeft = 14,
+    /// 十字键右
+    DpadRight = 15,
+}
+
+impl GamepadButton {
+    pub const COUNT: usize = 16;
+
+    pub const ALL: [GamepadButton; Self::COUNT] = [
+        Self::South,
+        Self::East,
+        Self::West,
+        Self::North,
+        Self::LeftShoulder,
+        Self::RightShoulder,
+        Self::LeftTrigger,
+        Self::RightTrigger,
+        Self::Back,
+        Self::Start,
+        Self::LeftThumb,
+        Self::RightThumb,
+        Self::DpadUp,
+        Self::DpadDown,
+        Self::DpadLeft,
+        Self::DpadRight,
+    ];
+
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+
+    pub const fn from_code(code: u8) -> Option<Self> {
+        if (code as usize) < Self::COUNT {
+            Some(Self::ALL[code as usize])
+        } else {
+            None
+        }
+    }
+}
+
+/// 手柄计数。只有按键次数、扳机拉动与摇杆行程，没有按键顺序。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GamepadCounts {
+    /// 总按键次数（含扳机拉动）
+    pub buttons: i64,
+    /// 左摇杆行程（毫米）
+    pub lstick_mm: i64,
+    /// 右摇杆行程（毫米）
+    pub rstick_mm: i64,
+    /// 左扳机拉动次数
+    pub lt_pulls: i64,
+    /// 右扳机拉动次数
+    pub rt_pulls: i64,
+}
+
+impl GamepadCounts {
+    pub fn add(&mut self, o: &GamepadCounts) {
+        self.buttons += o.buttons;
+        self.lstick_mm += o.lstick_mm;
+        self.rstick_mm += o.rstick_mm;
+        self.lt_pulls += o.lt_pulls;
+        self.rt_pulls += o.rt_pulls;
+    }
+
+    pub fn triggers(&self) -> i64 {
+        self.lt_pulls + self.rt_pulls
+    }
+
+    pub fn stick_mm(&self) -> i64 {
+        self.lstick_mm + self.rstick_mm
+    }
+
+    pub fn is_zero(&self) -> bool {
+        *self == GamepadCounts::default()
+    }
+}
+
+/// `gamepad_minute` 的一行：某分钟 × 某应用的手柄汇总。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GamepadMinute {
+    /// 分钟起点（unix 秒，见 [`crate::daytime::minute_floor`]）
+    pub minute_ts: i64,
+    pub app_id: AppId,
+    pub counts: GamepadCounts,
+}
+
+/// `gamepad_button_hour` 的一行：某小时 × 某手柄按键的按下次数（无顺序）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GamepadButtonHourCount {
+    /// 本地整点（unix 秒，见 [`crate::daytime::local_hour_floor`]）
+    pub hour_ts: i64,
+    pub button: u8,
+    pub count: i64,
+}
+
 impl InputCounts {
     pub fn add(&mut self, o: &InputCounts) {
         self.keys += o.keys;
@@ -229,6 +358,8 @@ pub struct FlushBatch {
     pub input: Vec<InputMinute>,
     pub key_hours: Vec<KeyHourCount>,
     pub shortcuts: Vec<ShortcutCount>,
+    pub gamepad_input: Vec<GamepadMinute>,
+    pub gamepad_button_hours: Vec<GamepadButtonHourCount>,
     pub sys_events: Vec<SysEvent>,
 }
 
@@ -239,6 +370,8 @@ impl FlushBatch {
             && self.input.is_empty()
             && self.key_hours.is_empty()
             && self.shortcuts.is_empty()
+            && self.gamepad_input.is_empty()
+            && self.gamepad_button_hours.is_empty()
             && self.sys_events.is_empty()
     }
 
@@ -248,6 +381,8 @@ impl FlushBatch {
         self.input.clear();
         self.key_hours.clear();
         self.shortcuts.clear();
+        self.gamepad_input.clear();
+        self.gamepad_button_hours.clear();
         self.sys_events.clear();
     }
 }

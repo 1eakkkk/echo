@@ -35,6 +35,14 @@ fn preferences_and_first_sync() {
     data.invoke_set_custom_accent("#40a784".into());
     assert_eq!(theme.get_font_scale(), 1.2);
     assert!(theme.get_use_custom_accent());
+    for dark in [false, true] {
+        theme.set_dark(dark);
+        for level in 1..=4 {
+            let bg = theme.invoke_heat_color(level);
+            let ink = theme.invoke_heat_ink(level);
+            assert_eq!(theme.invoke_contrast_ink(bg), ink);
+        }
+    }
     let saved = Config::load(&dir.join("config.toml")).unwrap();
     assert_eq!(saved.appearance.keyboard_layout, KeyboardLayout::Compact65);
     assert_eq!(saved.appearance.custom_accent.as_deref(), Some("#40A784"));

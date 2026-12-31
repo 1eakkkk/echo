@@ -229,7 +229,7 @@ export component MouseStat {
 
         Rectangle { vertical-stretch: 1; }
 
-        Label {
+        if root.line != "": Label {
             text: root.line;
             style: Theme.caption;
             color: Theme.text-3;

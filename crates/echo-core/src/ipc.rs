@@ -16,7 +16,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    AppId, DaySummary, FocusSpan, InputCounts, InputMinute, KeyHourCount, ShortcutCount, TimeRange,
+    AppId, DaySummary, FocusSpan, GamepadButtonHourCount, GamepadCounts, GamepadMinute,
+    InputCounts, InputMinute, KeyHourCount, ShortcutCount, TimeRange,
 };
 use crate::reminder::SnoozeKind;
 use crate::stats;
@@ -137,6 +138,8 @@ pub struct LiveDelta {
     pub input: Vec<InputMinute>,
     pub key_hours: Vec<KeyHourCount>,
     pub shortcuts: Vec<ShortcutCount>,
+    pub gamepad_input: Vec<GamepadMinute>,
+    pub gamepad_button_hours: Vec<GamepadButtonHourCount>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +164,19 @@ impl LiveDelta {
     pub fn input_in(&self, range: TimeRange) -> InputCounts {
         let mut c = InputCounts::default();
         for m in self.input.iter().filter(|m| range.contains(m.minute_ts)) {
+            c.add(&m.counts);
+        }
+        c
+    }
+
+    /// 区间内未落盘的手柄计数。
+    pub fn gamepad_in(&self, range: TimeRange) -> GamepadCounts {
+        let mut c = GamepadCounts::default();
+        for m in self
+            .gamepad_input
+            .iter()
+            .filter(|m| range.contains(m.minute_ts))
+        {
             c.add(&m.counts);
         }
         c
@@ -370,6 +386,22 @@ mod tests {
                 day: "2026-12-11".into(),
                 combo: "Ctrl+S".into(),
                 count: 1,
+            }],
+            gamepad_input: vec![GamepadMinute {
+                minute_ts: 960,
+                app_id: 1,
+                counts: GamepadCounts {
+                    buttons: 5,
+                    lstick_mm: 120,
+                    rstick_mm: 60,
+                    lt_pulls: 1,
+                    rt_pulls: 2,
+                },
+            }],
+            gamepad_button_hours: vec![GamepadButtonHourCount {
+                hour_ts: 0,
+                button: 0,
+                count: 5,
             }],
         };
         for resp in [

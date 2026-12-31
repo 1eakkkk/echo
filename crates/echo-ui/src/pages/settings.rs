@@ -645,13 +645,15 @@ fn invalidate_statistics() {
     super::home::data_changed();
     super::screen::data_changed();
     super::keyboard::data_changed();
+    super::gamepad::data_changed();
 }
 
 fn refresh_after_changes(ui: &AppWindow) {
     let router = ui.global::<crate::Router>();
     let page = router.get_current();
     if page == Page::Settings {
-        ui.global::<SettingsData>().invoke_refresh_section(2);
+        let data = ui.global::<SettingsData>();
+        data.invoke_refresh_section(data.get_section());
     } else {
         // 工作期间可能已切到统计页。
         router.invoke_navigated(page);
@@ -660,7 +662,7 @@ fn refresh_after_changes(ui: &AppWindow) {
 
 fn import_message(s: &ImportSummary, warning: Option<&str>) -> String {
     let mut message = format!(
-        "已导入 · 新增 {}，合并 {}，跳过 {}\n应用新增 {}、匹配 {}，屏幕 {}，在场与离开 {}，键鼠 {}，按键小时 {}，快捷键 {}，系统事件 {}，成就 {}，仪式 {}，通知 {}\n备份：{}",
+        "已导入 · 新增 {}，合并 {}，跳过 {}\n应用新增 {}、匹配 {}，屏幕 {}，在场与离开 {}，键鼠 {}，按键小时 {}，快捷键 {}，手柄分钟 {}，手柄按键小时 {}，系统事件 {}，成就 {}，仪式 {}，通知 {}\n备份：{}",
         s.added,
         s.merged,
         s.skipped,
@@ -671,6 +673,8 @@ fn import_message(s: &ImportSummary, warning: Option<&str>) -> String {
         s.input_minutes,
         s.key_hours,
         s.shortcuts,
+        s.gamepad_minutes,
+        s.gamepad_button_hours,
         s.sys_events,
         s.achievements,
         s.rituals,
@@ -844,6 +848,8 @@ mod tests {
             merged: 2,
             skipped: 6,
             presence_spans: 1,
+            gamepad_minutes: 3,
+            gamepad_button_hours: 4,
             sys_events: 1,
             achievements: 1,
             rituals: 1,
@@ -854,6 +860,7 @@ mod tests {
         for detail in [
             "新增 4，合并 2，跳过 6",
             "在场与离开 1",
+            "手柄分钟 3，手柄按键小时 4",
             "系统事件 1",
             "成就 1",
             "仪式 1",

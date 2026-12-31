@@ -197,9 +197,17 @@ CREATE TABLE sync_focus   (device TEXT, day TEXT, app_id INTEGER, start_ts INTEG
 CREATE TABLE sync_input   (device TEXT, day TEXT, app_id INTEGER, minute_ts INTEGER, keys INTEGER, lclick INTEGER, rclick INTEGER, mclick INTEGER, scroll INTEGER, mouse_mm INTEGER);
 CREATE TABLE sync_key_hour(device TEXT, day TEXT, hour_ts INTEGER, vk INTEGER, count INTEGER);
 CREATE TABLE sync_shortcut(device TEXT, day TEXT, combo TEXT, count INTEGER);
+-- v5 本机手柄汇总。Echo JSON 会导出这两张表，多端同步不上传。
+CREATE TABLE gamepad_minute (minute_ts INTEGER, app_id INTEGER, buttons INTEGER,
+                             lstick_mm INTEGER, rstick_mm INTEGER, lt_pulls INTEGER,
+                             rt_pulls INTEGER, PRIMARY KEY (minute_ts, app_id));
+CREATE TABLE gamepad_button_hour (hour_ts INTEGER, button INTEGER, count INTEGER,
+                                  PRIMARY KEY (hour_ts, button));
 ```
 
 估算：每天几千行，一年下来在 30 MB 以内。超过 90 天的 `input_minute` 可以压缩成小时粒度（可选）。
+
+手柄由 daemon 通过 XInput 1.4 读取。设备变化和 5 秒定时检查负责发现新手柄。仅对已连接的手柄每 20 毫秒检查一次，用按键上升沿、扳机双阈值和摇杆死区累计汇总。摇杆从中心推至边缘按 12 毫米估算。暂停、锁屏、睡眠和维护时重置采样状态。
 
 ## 5. 性能预算
 

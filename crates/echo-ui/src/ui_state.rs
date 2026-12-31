@@ -13,6 +13,8 @@ pub const UI_STATE_FILE: &str = "ui-state.toml";
 #[serde(default)]
 pub struct UiState {
     pub window: Option<WindowState>,
+    /// 手柄热力图键位风格：0 = Xbox，1 = PlayStation，2 = Switch
+    pub gamepad_layout: i32,
 }
 
 /// 窗口还原后的（非最大化）外框矩形，屏幕坐标、物理像素；`dpi` 是保存时所在显示器的 DPI。
@@ -82,6 +84,7 @@ mod tests {
                 dpi: 144,
                 maximized: true,
             }),
+            gamepad_layout: 1,
         };
         s.save(&p).unwrap();
         assert_eq!(UiState::load(&p), s);

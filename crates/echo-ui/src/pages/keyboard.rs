@@ -18,10 +18,10 @@ use echo_core::config::KeyboardLayout;
 use echo_core::convert;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use super::input_stats::{self, Period};
 use super::sync_model;
 use crate::app::AppCtx;
 use crate::{AppWindow, KeyboardData, KeyboardHour, KeyboardKey, KeyboardShortcut, Page, Router};
-use view::Period;
 
 struct KeyboardState {
     anchor: Cell<Option<time::Date>>,
@@ -186,7 +186,6 @@ pub(super) fn show_date(date: time::Date) {
 }
 
 fn shift(delta: i32) {
-    use super::screen::period::{Mode, Period as Span};
     STATE.with(|s| {
         if let Some(s) = s.borrow().as_ref() {
             let cfg = s.ctx.config();
@@ -195,24 +194,9 @@ fn shift(delta: i32) {
                 cfg.day_start(),
                 &cfg.record.time_zone(),
             );
-            let mode = match s.period() {
-                Period::Today => Mode::Day,
-                Period::Week => Mode::Week,
-                Period::Month => Mode::Month,
-            };
-            let current = Span::containing(mode, s.anchor.get().unwrap_or(today));
-            let next = if delta < 0 {
-                current.prev()
-            } else {
-                current.next()
-            };
-            if next.first.year() >= 1970 {
-                s.anchor.set(
-                    (delta != 0 && !next.contains(today) && next.first < today)
-                        .then_some(next.first),
-                );
-                s.refresh(false);
-            }
+            s.anchor
+                .set(input_stats::shift(s.period(), s.anchor.get(), today, delta));
+            s.refresh(false);
         }
     });
 }
