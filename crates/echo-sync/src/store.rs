@@ -3,19 +3,18 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::ptr::{null, null_mut};
+use std::ptr::null;
 use std::time::Duration;
 
-use echo_core::paths;
+use crate::encryption::SyncKey;
+use echo_core::{dpapi, paths};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, HANDLE, LocalFree, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
-};
-use windows_sys::Win32::Security::Cryptography::{
-    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+    CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
+use zeroize::Zeroizing;
 
 use crate::SYNC_DIR;
 use crate::document::{SyncDocument, is_actor};
@@ -54,13 +53,63 @@ pub fn snapshots_dir() -> Result<PathBuf> {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)
             .map_err(|e| SyncError::new(format!("创建同步目录失败：{e}")))?;
     }
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes).map_err(|e| SyncError::new(format!("写入同步文件失败：{e}")))?;
+    let mut file = std::fs::File::create(&tmp)
+        .map_err(|e| SyncError::new(format!("创建同步文件失败：{e}")))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| SyncError::new(format!("写入同步文件失败：{e}")))?;
+    drop(file);
     std::fs::rename(&tmp, path).map_err(|e| SyncError::new(format!("写入同步文件失败：{e}")))?;
+    Ok(())
+}
+
+// 日志和回滚快照也含有统计，避免在 SQLCipher 旁边放一份可直接读取的副本。
+const LOCAL_HEADER: &[u8] = b"Echo.Local.Sync\x01";
+
+pub(crate) fn read_local(path: &Path) -> io::Result<(Zeroizing<Vec<u8>>, bool)> {
+    let raw = std::fs::read(path)?;
+    match raw.strip_prefix(LOCAL_HEADER) {
+        Some(sealed) => Ok((dpapi::unprotect(sealed, LOCAL_HEADER)?, true)),
+        None => Ok((Zeroizing::new(raw), false)),
+    }
+}
+
+pub(crate) fn write_local(path: &Path, bytes: &[u8], protected: bool) -> Result<()> {
+    if !protected {
+        return write_atomic(path, bytes);
+    }
+    let payload = dpapi::protect(bytes, LOCAL_HEADER)
+        .map_err(|_| SyncError::new("Windows 无法保护本机同步副本"))?;
+    write_atomic(path, &[LOCAL_HEADER, &payload].concat())
+}
+
+/// 换库前在同一把同步锁下保护已有副本。逐文件原子写入，中断后可继续。
+pub fn protect_local_copies() -> Result<()> {
+    let state = state_path()?;
+    if state
+        .try_exists()
+        .map_err(|_| SyncError::new("无法访问本机同步日志"))?
+    {
+        protect_existing(&state)?;
+    }
+    let dir = snapshots_dir()?;
+    for meta in crate::snapshots::list(&dir)? {
+        protect_existing(&dir.join(format!("{}.json", meta.id)))?;
+    }
+    Ok(())
+}
+
+fn protect_existing(path: &Path) -> Result<()> {
+    let (raw, protected) = read_local(path).map_err(|_| SyncError::new("无法读取本机同步副本"))?;
+    if !protected {
+        write_local(path, &raw, true)?;
+    }
     Ok(())
 }
 
@@ -76,69 +125,37 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
-    CRYPT_INTEGER_BLOB {
-        cbData: data.len().min(u32::MAX as usize) as u32,
-        pbData: data.as_ptr() as *mut u8,
-    }
-}
-
 fn protect(data: &[u8]) -> Result<Vec<u8>> {
-    let input = blob(data);
-    let entropy = blob(ENTROPY);
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: 输入 / 熵缓冲区在调用期间有效；输出 blob 由系统分配，下面用 LocalFree 释放。
-    let ok = unsafe {
-        CryptProtectData(
-            &input,
-            null(),
-            &entropy,
-            null(),
-            null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut out,
-        )
-    };
-    if ok == 0 {
-        return Err(SyncError::new("系统安全存储不可用，无法加密同步凭据"));
-    }
-    let result = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
-    unsafe {
-        LocalFree(out.pbData as _);
-    }
-    Ok(result)
+    dpapi::protect(data, ENTROPY)
+        .map_err(|_| SyncError::new("系统安全存储不可用，无法加密同步凭据"))
 }
 
-fn unprotect(data: &[u8]) -> Result<Vec<u8>> {
-    let input = blob(data);
-    let entropy = blob(ENTROPY);
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: 同上，输出 blob 由系统分配并在这里释放。
-    let ok = unsafe {
-        CryptUnprotectData(
-            &input,
-            null_mut(),
-            &entropy,
-            null(),
-            null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut out,
-        )
-    };
-    if ok == 0 || out.pbData.is_null() {
-        return Err(SyncError::new("同步凭据无法解密，请重新填写用户名和密码"));
-    }
-    let result = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
-    unsafe {
-        LocalFree(out.pbData as _);
-    }
-    Ok(result)
+fn unprotect(data: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+    dpapi::unprotect(data, ENTROPY)
+        .map_err(|_| SyncError::new("同步凭据无法解密，请重新填写登录信息和恢复密钥"))
 }
 
-// 凭据与保存时的同步目标绑定。修改地址、协议或目录后不能沿用另一台服务器的密码。
-fn encode_credentials(settings: &echo_core::config::Sync, creds: &Credentials) -> Result<Vec<u8>> {
-    let text = serde_json::to_vec(&(&settings.profile, settings.target_key(), creds))
-        .map_err(|e| SyncError::new(format!("保存凭据失败：{e}")))?;
+/// 服务凭据与用户密钥共用一次原子写入。传给网盘、FTP 等适配器的始终只有 Credentials。
+pub type Secrets = (Credentials, Option<SyncKey>);
+
+fn encode_credentials(
+    settings: &echo_core::config::Sync,
+    creds: &Credentials,
+    key: Option<&SyncKey>,
+) -> Result<Vec<u8>> {
+    if settings.end_to_end != key.is_some() {
+        return Err(SyncError::new("端到端加密设置与密钥不匹配"));
+    }
+    let payload = (&settings.profile, settings.target_key(), creds);
+    let text = Zeroizing::new(
+        if let Some(k) = key {
+            // 与旧版三元组区分，旧客户端不能在降级后把加密配置当作明文同步继续使用。
+            serde_json::to_vec(&(payload, k.recovery_code().as_str()))
+        } else {
+            serde_json::to_vec(&payload)
+        }
+        .map_err(|_| SyncError::new("保存同步凭据失败"))?,
+    );
     let encrypted = protect(&text)?;
     if encrypted.len() > MAX_CREDENTIALS_BYTES {
         return Err(SyncError::new("登录凭据过长"));
@@ -146,32 +163,58 @@ fn encode_credentials(settings: &echo_core::config::Sync, creds: &Credentials) -
     Ok(encrypted)
 }
 
-fn decode_credentials(settings: &echo_core::config::Sync, bytes: &[u8]) -> Result<Credentials> {
+fn decode_credentials(settings: &echo_core::config::Sync, bytes: &[u8]) -> Result<Secrets> {
     if bytes.len() > MAX_CREDENTIALS_BYTES {
         return Err(SyncError::new("同步凭据文件损坏"));
     }
-    let (profile, target, creds): (String, String, Credentials) =
-        serde_json::from_slice(&unprotect(bytes)?)
-            .map_err(|_| SyncError::new("同步凭据文件损坏，请重新填写登录信息"))?;
+    let raw = unprotect(bytes)?;
+    let invalid = |_| SyncError::new("登录信息或加密设置已变化，请重新配置同步");
+    let ((profile, target, creds), key): ((String, String, Credentials), _) = if settings.end_to_end
+    {
+        let (payload, text): (_, &str) = serde_json::from_slice(&raw).map_err(invalid)?;
+        (payload, Some(SyncKey::parse(text)?))
+    } else {
+        (serde_json::from_slice(&raw).map_err(invalid)?, None)
+    };
     if profile != settings.profile || target != settings.target_key() {
         return Err(SyncError::new("同步目标已变更，请重新输入登录信息"));
     }
-    Ok(creds)
+    Ok((creds, key))
 }
 
-pub fn save_credentials(settings: &echo_core::config::Sync, creds: &Credentials) -> Result<()> {
-    write_atomic(&credentials_path()?, &encode_credentials(settings, creds)?)
+pub fn save_credentials(
+    settings: &echo_core::config::Sync,
+    creds: &Credentials,
+    key: Option<&SyncKey>,
+) -> Result<()> {
+    write_atomic(
+        &credentials_path()?,
+        &encode_credentials(settings, creds, key)?,
+    )
 }
 
-pub fn load_credentials(settings: &echo_core::config::Sync) -> Result<Option<Credentials>> {
-    if !settings.is_configured() {
-        return Ok(None);
-    }
+pub(crate) fn credential_backup() -> Result<Option<Vec<u8>>> {
     match std::fs::read(credentials_path()?) {
-        Ok(bytes) => decode_credentials(settings, &bytes).map(Some),
+        Ok(bytes) => Ok(Some(bytes)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(SyncError::new(format!("读取同步凭据失败：{e}"))),
     }
+}
+
+pub(crate) fn restore_credentials(backup: Option<Vec<u8>>) -> Result<()> {
+    match backup {
+        Some(bytes) => write_atomic(&credentials_path()?, &bytes),
+        None => clear_credentials(),
+    }
+}
+
+pub fn load_credentials(settings: &echo_core::config::Sync) -> Result<Option<Secrets>> {
+    if !settings.is_configured() {
+        return Ok(None);
+    }
+    credential_backup()?
+        .map(|bytes| decode_credentials(settings, &bytes))
+        .transpose()
 }
 
 pub fn clear_credentials() -> Result<()> {
@@ -193,6 +236,7 @@ pub struct ProfileState {
     pub baseline: Snapshot,
     pub last_success: Option<i64>,
     pub upstream_established: bool,
+    pub encrypted: bool,
 }
 
 impl ProfileState {
@@ -205,6 +249,7 @@ impl ProfileState {
             baseline: Snapshot::default(),
             last_success: None,
             upstream_established: false,
+            encrypted: false,
         }
     }
 
@@ -217,6 +262,7 @@ impl ProfileState {
             "baseline": self.baseline.to_json(),
             "last_success": self.last_success,
             "upstream_established": self.upstream_established,
+            "encrypted": self.encrypted,
         })
     }
 
@@ -268,6 +314,10 @@ impl ProfileState {
             baseline,
             last_success,
             upstream_established,
+            encrypted: obj
+                .get("encrypted")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         })
     }
 }
@@ -291,8 +341,8 @@ impl Default for StateFile {
 
 impl StateFile {
     pub fn load(path: &Path) -> Result<Self> {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
+        let text = match read_local(path) {
+            Ok((text, _)) => text,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(StateFile::default()),
             Err(e) => return Err(SyncError::new(format!("读取同步状态失败：{e}"))),
         };
@@ -300,7 +350,7 @@ impl StateFile {
             return Err(SyncError::new("同步记录状态过大"));
         }
         let value: Value =
-            serde_json::from_str(&text).map_err(|_| SyncError::new("同步记录状态损坏"))?;
+            serde_json::from_slice(&text).map_err(|_| SyncError::new("同步记录状态损坏"))?;
         let obj = value
             .as_object()
             .ok_or_else(|| SyncError::new("同步记录状态损坏"))?;
@@ -331,7 +381,7 @@ impl StateFile {
         })
     }
 
-    pub fn save(&self, path: &Path) -> Result<()> {
+    pub fn save(&self, path: &Path, protected: bool) -> Result<()> {
         let profiles: Map<String, Value> = self
             .profiles
             .iter()
@@ -345,7 +395,7 @@ impl StateFile {
         });
         let text = serde_json::to_string(&value)
             .map_err(|e| SyncError::new(format!("保存同步状态失败：{e}")))?;
-        write_atomic(path, text.as_bytes())
+        write_local(path, text.as_bytes(), protected)
     }
 
     /// 取或创建某个 profile（新 profile 的 actor 使用本机稳定设备身份）。
@@ -488,8 +538,21 @@ mod tests {
             username: "alice".into(),
             password: "a".repeat(2048),
         };
-        let encrypted = encode_credentials(&settings, &creds).unwrap();
-        assert_eq!(decode_credentials(&settings, &encrypted).unwrap(), creds);
+        let encrypted = encode_credentials(&settings, &creds, None).unwrap();
+        assert_eq!(decode_credentials(&settings, &encrypted).unwrap().0, creds);
+        settings.end_to_end = true;
+        assert!(decode_credentials(&settings, &encrypted).is_err());
+        assert!(encode_credentials(&settings, &creds, None).is_err());
+        let key = SyncKey::generate().unwrap();
+        let encrypted = encode_credentials(&settings, &creds, Some(&key)).unwrap();
+        let code = key.recovery_code();
+        assert!(!encrypted.windows(code.len()).any(|w| w == code.as_bytes()));
+        let (login, loaded) = decode_credentials(&settings, &encrypted).unwrap();
+        assert_eq!(login, creds);
+        assert!(loaded.as_ref() == Some(&key));
+        settings.end_to_end = false;
+        assert!(decode_credentials(&settings, &encrypted).is_err());
+        settings.end_to_end = true;
         settings.endpoint = "https://other.test/a".into();
         assert!(decode_credentials(&settings, &encrypted).is_err());
     }
@@ -521,7 +584,10 @@ mod tests {
             .insert("cfg|appearance.theme".into(), json!({"v": "dark"}));
         profile.last_success = Some(123);
         profile.upstream_established = true;
-        state.save(&path).unwrap();
+        state.save(&path, false).unwrap();
+        assert_eq!(StateFile::load(&path).unwrap().device_id, device);
+        protect_existing(&path).unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(LOCAL_HEADER));
 
         let loaded = StateFile::load(&path).unwrap();
         assert_eq!(loaded.device_id, device);

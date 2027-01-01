@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, SyncError};
 use crate::json::new_id;
+use crate::store::{read_local, write_local};
 
 /// 最多保留最近多少个同步前快照。
 pub const MAX_SNAPSHOTS: usize = 20;
@@ -353,6 +354,7 @@ pub fn capture(
     dir: &Path,
     now_ms: i64,
     reason: &str,
+    protected: bool,
 ) -> Result<SnapshotMeta> {
     let id = format!("{now_ms}-{}", &new_id()[..8]);
     let meta = SnapshotMeta {
@@ -364,7 +366,7 @@ pub fn capture(
     let snapshot = collect_snapshot(conn, config_path, meta.clone())?;
     let text = serde_json::to_string(&snapshot)
         .map_err(|e| SyncError::new(format!("保存同步快照失败：{e}")))?;
-    write_atomic(&snapshot_path(dir, &id), text.as_bytes())?;
+    write_local(&snapshot_path(dir, &id), text.as_bytes(), protected)?;
     Ok(meta)
 }
 
@@ -373,15 +375,15 @@ pub fn update_summary(dir: &Path, id: &str, summary: &str) -> Result<()> {
         return Err(SyncError::new("同步快照标识无效"));
     }
     let path = snapshot_path(dir, id);
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok((text, protected)) = read_local(&path) else {
         return Ok(());
     };
     let mut snapshot: LocalSnapshot =
-        serde_json::from_str(&text).map_err(|_| SyncError::new("同步快照损坏"))?;
+        serde_json::from_slice(&text).map_err(|_| SyncError::new("同步快照损坏"))?;
     snapshot.meta.summary = summary.to_owned();
     let text = serde_json::to_string(&snapshot)
         .map_err(|e| SyncError::new(format!("保存同步快照失败：{e}")))?;
-    write_atomic(&path, text.as_bytes())?;
+    write_local(&path, text.as_bytes(), protected)?;
     prune(dir, MAX_SNAPSHOTS)
 }
 
@@ -408,9 +410,9 @@ fn load_snapshot(dir: &Path, id: &str) -> Result<LocalSnapshot> {
     if !valid_id(id) {
         return Err(SyncError::new("同步快照标识无效"));
     }
-    let text = std::fs::read_to_string(snapshot_path(dir, id))
+    let (text, _) = read_local(&snapshot_path(dir, id))
         .map_err(|_| SyncError::new("同步快照不存在或已过期"))?;
-    parse_snapshot(&text)
+    parse_snapshot(std::str::from_utf8(&text).map_err(|_| SyncError::new("同步快照损坏"))?)
 }
 
 // 列表只反序列化元信息，避免一次把 20 份历史统计全读进内存。
@@ -439,7 +441,7 @@ pub fn list(dir: &Path) -> Result<Vec<SnapshotMeta>> {
         else {
             continue;
         };
-        if let Ok(bytes) = std::fs::read(&path)
+        if let Ok((bytes, _)) = read_local(&path)
             && let Ok(header) = serde_json::from_slice::<SnapshotHeader>(&bytes)
             && header.version == SNAPSHOT_VERSION
             && header.meta.id == id
@@ -739,7 +741,7 @@ mod tests {
             )
             .unwrap();
 
-        let meta = capture(db.conn(), &cfg_path, &dir, 1000, "同步前自动快照").unwrap();
+        let meta = capture(db.conn(), &cfg_path, &dir, 1000, "同步前自动快照", true).unwrap();
         assert_eq!(list(&dir).unwrap().len(), 1);
 
         // 模拟合并改写
@@ -815,7 +817,7 @@ mod tests {
                 [],
             )
             .unwrap();
-        let meta = capture(db.conn(), &cfg_path, &dir, 1000, "快照").unwrap();
+        let meta = capture(db.conn(), &cfg_path, &dir, 1000, "快照", false).unwrap();
         db.conn()
             .execute(
                 "UPDATE sync_day SET hash='h2' WHERE device='b' AND day='2026-01-01'",
@@ -855,10 +857,10 @@ mod tests {
         Config::default().save(&cfg_path).unwrap();
         let db = Db::open_in_memory().unwrap();
         for i in 0..25 {
-            let meta = capture(db.conn(), &cfg_path, &dir, 1000 + i, "快照").unwrap();
+            let meta = capture(db.conn(), &cfg_path, &dir, 1000 + i, "快照", false).unwrap();
             update_summary(&dir, &meta.id, "设置已更新").unwrap();
         }
-        let noop = capture(db.conn(), &cfg_path, &dir, 1100, "无改动").unwrap();
+        let noop = capture(db.conn(), &cfg_path, &dir, 1100, "无改动", false).unwrap();
         discard(&dir, &noop.id);
         let metas = list(&dir).unwrap();
         assert_eq!(metas.len(), MAX_SNAPSHOTS);

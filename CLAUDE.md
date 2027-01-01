@@ -33,7 +33,7 @@ powershell -NoProfile -File scripts/demo.ps1         # 生成 200 天演示数�
 ```
 
 - 依赖版本统一写在根 `Cargo.toml` 的 `[workspace.dependencies]`，各 crate 用 `xxx.workspace = true` 引用，不要在子 crate 里写版本号。
-- 工具链是 Rust 1.94：`slint` 固定在 `~1.18`（1.19 需要 Rust 1.95）。
+- 工具链是 Rust 1.94：`slint` 固定在 `~1.18`（1.19 需要 Rust 1.95）。SQLCipher 静态链接 OpenSSL，需 MSVC C++ 工具及原生 Windows Perl（如 Strawberry Perl，放在 Git 自带的 Perl 之前）。
 - 测试或手动调试时可用环境变量 `ECHO_DATA_DIR` 把数据目录从 `%LOCALAPPDATA%\Echo` 改到别处；设了它，命名管道和单实例 Mutex 名也会带上按目录算的后缀（`paths::instance_name`），可以和正式实例同时运行、互不连通。
 
 ## 生成波波插画（codex image_generation）
@@ -54,7 +54,7 @@ scripts/gen-image.sh <输出.png> <prompt文件> design/mascot/bobo-reference-sh
 ## 目录约定
 
 ```
-crates/echo-core     纯逻辑（数据库、统计、换算、成就、配置、IPC 协议），可单元测试
+crates/echo-core     数据库与 DPAPI 密钥保护、统计、换算、成就、配置、IPC 协议
 crates/echo-sync     多端同步（因果合并文档、可移植快照、10 种存储渠道、快照回滚、DPAPI 凭据、同步服务）
 crates/echo-daemon   后台采集 + 托盘 + 提醒（EchoDaemon.exe，windows 子系统）
 crates/echo-ui       Slint 界面（Echo.exe）

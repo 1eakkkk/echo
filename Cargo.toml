@@ -5,7 +5,7 @@ members = ["crates/echo-core", "crates/echo-daemon", "crates/echo-ui", "crates/e
 exclude = ["spikes", "tools"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.94"
 license = "GPL-3.0-only"
@@ -36,6 +36,7 @@ windows-sys = { version = "0.101.0", features = [
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Console",
+  "Win32_System_DataExchange",
   "Win32_System_Diagnostics_Debug",
   "Win32_System_IO",
   "Win32_System_LibraryLoader",
@@ -73,7 +74,9 @@ windows = { version = "0.101.0", features = [
   "Win32_UI_Shell",
 ] }
 
-rusqlite = { version = "0.44.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+chacha20poly1305 = "0.10.1"
+zeroize = "1.9"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 csv = "1.4"

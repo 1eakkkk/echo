@@ -164,11 +164,14 @@ fn page_of(name: &str) -> Option<Page> {
         | "settings-folders"
         | "settings-sync"
         | "settings-sync-edit"
+        | "settings-sync-key"
+        | "settings-sync-key-preview"
         | "settings-sync-quark"
         | "settings-sync-snapshots"
         | "settings-sync-provider-picker"
         | "settings-sync-browser-login"
         | "settings-privacy"
+        | "settings-privacy-confirm"
         | "settings-about"
         | "developer" => Page::Settings,
         "achievements" => Page::Achievements,
@@ -264,11 +267,13 @@ fn run(a: &Args) -> Result<(), String> {
                     "settings-record" | "settings-folders" => 1,
                     "settings-sync"
                     | "settings-sync-edit"
+                    | "settings-sync-key"
+                    | "settings-sync-key-preview"
                     | "settings-sync-quark"
                     | "settings-sync-snapshots"
                     | "settings-sync-provider-picker"
                     | "settings-sync-browser-login" => 2,
-                    "settings-privacy" => 3,
+                    "settings-privacy" | "settings-privacy-confirm" => 3,
                     "settings-about" => 4,
                     "developer" => {
                         let dev = ui.global::<DeveloperData>();
@@ -301,6 +306,21 @@ fn run(a: &Args) -> Result<(), String> {
             }
             "settings-sync-edit" => {
                 ui.global::<SyncData>().invoke_sync_configure_provider(0);
+            }
+            "settings-privacy-confirm" => {
+                ui.global::<SettingsData>().set_confirm_encryption(true);
+            }
+            "settings-sync-key" | "settings-sync-key-preview" => {
+                let d = ui.global::<SyncData>();
+                d.invoke_sync_configure_provider(0);
+                d.set_encrypt_draft(true);
+                d.set_recovery_key("".into());
+                d.invoke_generate_key();
+                if name == "settings-sync-key-preview" {
+                    d.set_key_backed_up(true);
+                    d.set_sync_preview_ok(true);
+                    d.set_sync_preview_text("本地 31 天 · 云端 21 天（1 台其他设备）· 合并后 52 天。将使用独立的加密文件，旧明文由你在存储服务中清理。".into());
+                }
             }
             "settings-sync-quark" => {
                 ui.global::<SyncData>().invoke_sync_configure_provider(3);

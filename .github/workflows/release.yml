@@ -24,7 +24,7 @@ env:
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
 
@@ -77,7 +77,10 @@ jobs:
         run: |
           $ghArgs = @('release', 'create', '${{ github.ref_name }}',
                     '${{ steps.files.outputs.setup }}', 'dist/SHA256SUMS.txt',
-                    '--title', 'Echo ${{ steps.ver.outputs.version }}', '--generate-notes', '--verify-tag')
+                    '--title', 'Echo ${{ steps.ver.outputs.version }}', '--verify-tag')
+          $notes = 'docs/CHANGELOG-${{ steps.ver.outputs.version }}.md'
+          if (Test-Path -LiteralPath $notes) { $ghArgs += @('--notes-file', $notes) }
+          else { $ghArgs += '--generate-notes' }
           if ('${{ steps.ver.outputs.prerelease }}' -eq 'true') { $ghArgs += '--prerelease' }
           gh @ghArgs
 

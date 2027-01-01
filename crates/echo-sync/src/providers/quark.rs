@@ -362,7 +362,7 @@ impl RemoteStore for QuarkStore {
             .entries(&dir)?
             .into_iter()
             .map(|(name, _)| name)
-            .filter(|name| crate::document::is_slot_name(name))
+            .filter(|name| crate::document::is_remote_slot_name(name))
             .collect())
     }
 
@@ -445,7 +445,7 @@ impl RemoteStore for QuarkStore {
                 "sha1": sha1,
                 "md5": md5,
                 "pdir_fid": dir,
-                "format_type": "application/json",
+                "format_type": if name.ends_with(".enc") { "application/octet-stream" } else { "application/json" },
                 "parallel_upload": true,
                 "hash_update": false,
                 "same_path_file_reuse": true,

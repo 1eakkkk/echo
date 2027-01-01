@@ -57,6 +57,9 @@ impl Daemon {
     }
 
     pub fn on_foreground(&mut self, hwnd: HWND) {
+        if self.db_detached {
+            return;
+        }
         self.sync_config_if_changed();
         self.apply_foreground(hwnd);
     }
@@ -410,13 +413,18 @@ impl Daemon {
         }
         match req {
             Request::BeginMaintenance => (self.begin_maintenance(), false),
+            Request::BeginDatabaseChange => (self.begin_database_change(), false),
             Request::EndMaintenance => {
                 if self.finish_maintenance() {
                     (Response::Ok, false)
                 } else {
                     (
                         Response::Error {
-                            message: "数据操作尚未结束".into(),
+                            message: if self.db_detached {
+                                "暂时无法重新打开数据库，记录已暂停，正在重试".into()
+                            } else {
+                                "数据操作尚未结束".into()
+                            },
                         },
                         false,
                     )

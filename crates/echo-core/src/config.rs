@@ -203,6 +203,8 @@ pub struct Sync {
     pub allow_insecure_tls: bool,
     /// 本机记录或云端变化后自动同步
     pub auto_sync: bool,
+    /// 恢复密钥只存入 DPAPI 凭据，不写进配置或参与同步。
+    pub end_to_end: bool,
     /// 当前同步配置的身份；更换渠道、地址或目录时换新，保留旧配置的同步日志
     pub profile: String,
 }
@@ -218,6 +220,7 @@ impl Default for Sync {
             implicit_ftps: false,
             allow_insecure_tls: false,
             auto_sync: true,
+            end_to_end: false,
             profile: String::new(),
         }
     }
@@ -251,7 +254,7 @@ impl Sync {
         }
     }
 
-    /// 影响同步目录与读写方式的字段，任一变化都应使用新的 profile/设备日志。
+    /// 仅用于判断存储服务是否相同。切换加密模式也必须保留本机已有的合并历史。
     pub fn target_key(&self) -> String {
         format!(
             "{}|{}|{}|{}|{}|{}",
@@ -948,6 +951,7 @@ mod tests {
         assert!(c.rituals.recap_missed_wrap_up);
         assert_eq!(c.reminders.eye.look_away_secs, 20);
         assert!(!c.sync.enabled);
+        assert!(!c.sync.end_to_end);
         assert_eq!(c.sync.provider, SyncProvider::WebDav);
         assert!(c.sync.auto_sync);
         assert!(!c.sync.is_configured());

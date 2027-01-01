@@ -11,6 +11,7 @@
 
 pub mod cloud_http;
 pub mod document;
+pub mod encryption;
 pub mod error;
 pub mod exchange;
 pub mod json;

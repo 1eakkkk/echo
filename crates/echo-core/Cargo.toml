@@ -10,6 +10,9 @@ publish.workspace = true
 
 [dependencies]
 rusqlite.workspace = true
+rand_core.workspace = true
+zeroize.workspace = true
+windows-sys.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 csv.workspace = true

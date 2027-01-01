@@ -492,8 +492,16 @@ pub(crate) fn backup_transaction<'a>(
         .to_str()
         .ok_or_else(|| ImportError::Format("备份目录无效".into()))?;
     drop(std::fs::File::create_new(&path)?);
-    if let Err(e) = conn.execute("VACUUM INTO ?1", [dest]) {
+    let result = if crate::db::cipher::encrypted(conn)? {
+        crate::db::cipher::encrypted_backup(conn, &path)
+    } else {
+        conn.execute("VACUUM INTO ?1", [dest])
+            .map(|_| ())
+            .map_err(DbError::from)
+    };
+    if let Err(e) = result {
         let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db.key"));
         return Err(e.into());
     }
     std::fs::OpenOptions::new()

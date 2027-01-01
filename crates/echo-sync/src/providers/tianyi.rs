@@ -318,7 +318,7 @@ impl RemoteStore for TianyiStore {
         Ok(self
             .list_folder(&dir)?
             .into_iter()
-            .filter(|e| !e.folder && crate::document::is_slot_name(&e.name))
+            .filter(|e| !e.folder && crate::document::is_remote_slot_name(&e.name))
             .map(|e| e.name)
             .collect())
     }

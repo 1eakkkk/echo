@@ -286,7 +286,7 @@ impl RemoteStore for WeiyunStore {
             .entries(false)?
             .into_iter()
             .map(|e| e.name)
-            .filter(|name| crate::document::is_slot_name(name))
+            .filter(|name| crate::document::is_remote_slot_name(name))
             .collect())
     }
 

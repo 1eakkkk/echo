@@ -21,6 +21,9 @@ fn preferences_and_first_sync() {
     }))
     .unwrap();
     crate::fonts::register();
+    let mut config = Config::default();
+    config.update.auto_check = false;
+    config.save(&dir.join("config.toml")).unwrap();
     let ctx = crate::app::AppCtx::load();
     let ui = AppWindow::new().unwrap();
     crate::pages::setup_all(&ui, &ctx);
@@ -86,6 +89,10 @@ fn preferences_and_first_sync() {
     );
     let current = ctx.config().clone();
     std::fs::write(&path, "[record").unwrap();
+    data.set_auto_update(true);
+    data.invoke_set_auto_update(true);
+    assert!(!data.get_auto_update());
+    assert!(data.get_update_save_failed());
     data.invoke_remove_excluded_path(r"C:\private".into());
     assert!(data.get_record_failed());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "[record");
@@ -129,8 +136,8 @@ fn preferences_and_first_sync() {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}/echo/", server.local_addr().unwrap());
     let serving = std::thread::spawn(move || {
-        // 预览和保存复核各发一次只读请求。
-        for _ in 0..2 {
+        // 首次明文配置和升级到加密时，预览和保存复核各发一次只读请求。
+        for _ in 0..4 {
             let (mut stream, _) = server.accept().unwrap();
             let mut input = BufReader::new(&stream);
             let mut first = String::new();
@@ -177,7 +184,6 @@ fn preferences_and_first_sync() {
     sync.invoke_sync_save();
     finish();
     assert!(sync.get_sync_enabled(), "{}", sync.get_sync_preview_text());
-    serving.join().unwrap();
     let saved = Config::load(&dir.join("config.toml")).unwrap();
     assert_eq!(saved.sync.endpoint, endpoint);
     assert!(saved.sync.enabled && saved.sync.is_configured());
@@ -186,8 +192,122 @@ fn preferences_and_first_sync() {
             .unwrap()
             .is_some()
     );
+    sync.invoke_sync_configure_provider(SyncProvider::WebDavCompat.index() as i32);
+    sync.set_encrypt_draft(true);
+    sync.invoke_generate_key();
+    let code = sync.get_recovery_key();
+    let key = echo_sync::encryption::SyncKey::parse(&code).unwrap();
+    assert!(sync.get_key_generated());
+    sync.invoke_sync_preview();
+    finish();
+    assert!(
+        sync.get_sync_preview_ok(),
+        "{}",
+        sync.get_sync_preview_text()
+    );
+    sync.invoke_sync_save();
+    assert!(!sync.get_sync_busy());
+    assert!(!Config::load(&path).unwrap().sync.end_to_end);
+    sync.set_key_backed_up(true);
+    sync.invoke_sync_save();
+    finish();
+    assert!(
+        sync.get_sync_encrypted(),
+        "{}",
+        sync.get_sync_preview_text()
+    );
+    assert!(sync.get_recovery_key().is_empty());
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains(code.as_str())
+    );
+    let saved = Config::load(&path).unwrap();
+    let (login, saved_key) = echo_sync::store::load_credentials(&saved.sync)
+        .unwrap()
+        .unwrap();
+    assert_eq!(login.password, "temporary-test-only");
+    assert!(saved_key.as_ref() == Some(&key));
+    sync.invoke_sync_configure_provider(SyncProvider::WebDavCompat.index() as i32);
+    assert!(sync.get_encrypt_draft());
+    assert!(sync.get_recovery_key() == code);
+    sync.invoke_sync_cancel_edit();
+    assert!(sync.get_recovery_key().is_empty());
+    serving.join().unwrap();
     sync.invoke_sync_disable();
     assert!(!Config::load(&dir.join("config.toml")).unwrap().sync.enabled);
+    ctx.pipe.finish();
+    ui.hide().unwrap();
+}
+
+#[test]
+fn database_toggle_verifies_storage_and_releases_readers() {
+    let Some(dir) = isolated_test(
+        "snapshot::settings_test::database_toggle_verifies_storage_and_releases_readers",
+    ) else {
+        return;
+    };
+    let mut config = Config::default();
+    config.update.auto_check = false;
+    config.save(&dir.join("config.toml")).unwrap();
+    let path = dir.join("echo.db");
+    echo_core::Db::open(&path)
+        .unwrap()
+        .meta_set("history", "preserved")
+        .unwrap();
+    let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    let queue = Arc::new(Mutex::new(VecDeque::new()));
+    slint::platform::set_platform(Box::new(SnapPlatform {
+        window: window.clone(),
+        start: Some(Instant::now()),
+        queue: queue.clone(),
+    }))
+    .unwrap();
+    crate::fonts::register();
+    let ctx = crate::app::AppCtx::load();
+    let ui = AppWindow::new().unwrap();
+    crate::pages::setup_all(&ui, &ctx);
+    window.set_size(LogicalSize::new(960., 640.));
+    ui.show().unwrap();
+    let d = ui.global::<SettingsData>();
+    let wait = |done: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !done() {
+            let jobs: Vec<Job> = queue.lock().unwrap().drain(..).collect();
+            for job in jobs {
+                job();
+            }
+            slint::platform::update_timers_and_animations();
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "{}",
+                d.get_database_message()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    d.set_section(3);
+    ui.global::<Router>().invoke_go(Page::Settings);
+    d.invoke_refresh_section(3);
+    wait(&|| d.get_database_ready());
+    assert!(!d.get_database_encrypted());
+    assert_eq!(d.get_privacy_sync(), "未启用");
+    assert!(!d.get_privacy_checks());
+    for enable in [true, false] {
+        assert!(ctx.with_db(|db| db.is_encrypted().unwrap()).unwrap() != enable);
+        d.set_confirm_encryption(true);
+        d.invoke_change_encryption();
+        assert!(d.get_database_busy());
+        wait(&|| !d.get_database_busy());
+        assert!(!d.get_database_failed(), "{}", d.get_database_message());
+        assert_eq!(d.get_database_encrypted(), enable);
+        let db = echo_core::Db::open_readonly(&path).unwrap();
+        assert_eq!(db.is_encrypted().unwrap(), enable);
+        assert_eq!(
+            db.meta_get("history").unwrap().as_deref(),
+            Some("preserved")
+        );
+    }
     ctx.pipe.finish();
     ui.hide().unwrap();
 }

@@ -68,7 +68,31 @@ pub fn run<T>(
     // 避免同步任务在清库或导入过程中写回旧副本。先等同步结束，再暂停采集。
     let _sync =
         echo_sync::store::acquire_lock(Duration::from_secs(5)).map_err(|e| e.to_string())?;
-    run_locked(pipe, operation, MAINTENANCE_MUTEX, DAEMON_MUTEX)
+    run_locked(
+        pipe,
+        operation,
+        MAINTENANCE_MUTEX,
+        DAEMON_MUTEX,
+        Request::BeginMaintenance,
+    )
+}
+
+pub fn change_database(pipe: &str, enable: bool) -> Result<((), Option<String>), String> {
+    let _sync =
+        echo_sync::store::acquire_lock(Duration::from_secs(5)).map_err(|e| e.to_string())?;
+    run_locked(
+        pipe,
+        || {
+            let path = echo_core::paths::db_path().map_err(|e| e.to_string())?;
+            if enable {
+                echo_sync::store::protect_local_copies().map_err(|e| e.to_string())?;
+            }
+            echo_core::Db::set_encrypted(&path, enable).map_err(|e| e.to_string())
+        },
+        MAINTENANCE_MUTEX,
+        DAEMON_MUTEX,
+        Request::BeginDatabaseChange,
+    )
 }
 
 fn run_locked<T>(
@@ -76,6 +100,7 @@ fn run_locked<T>(
     operation: impl FnOnce() -> Result<T, String>,
     lease_name: &str,
     instance_name: &str,
+    begin: Request,
 ) -> Result<(T, Option<String>), String> {
     let lease = Lock::open(lease_name)?;
     if !lease.owned {
@@ -86,7 +111,7 @@ fn run_locked<T>(
         return operation().map(|value| (value, None));
     }
     let send = |req| confirm(request(pipe, &req, Duration::from_secs(5)));
-    send(Request::BeginMaintenance)?;
+    send(begin)?;
     let result = operation();
     drop(lease);
     let warning = send(Request::EndMaintenance)
@@ -117,11 +142,18 @@ mod tests {
             },
             &lease,
             &name,
+            Request::BeginMaintenance,
         );
         assert_eq!(result, Ok((42, None)));
         let instance = Lock::open(&name).unwrap();
         assert!(instance.owned);
-        let result = run_locked::<()>(&pipe, || panic!("未确认落盘却写入"), &lease, &name);
+        let result = run_locked::<()>(
+            &pipe,
+            || panic!("未确认落盘却写入"),
+            &lease,
+            &name,
+            Request::BeginDatabaseChange,
+        );
         assert!(result.unwrap_err().contains("通信失败"));
     }
 

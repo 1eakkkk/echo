@@ -167,7 +167,7 @@ impl RemoteStore for FtpStore {
             .map_err(|_| SyncError::new("无法列出 FTP 同步文件"))?;
         Ok(files
             .into_iter()
-            .filter(|n| crate::document::is_slot_name(n))
+            .filter(|n| crate::document::is_remote_slot_name(n))
             .collect())
     }
 

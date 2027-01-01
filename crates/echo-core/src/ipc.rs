@@ -102,6 +102,8 @@ pub enum Request {
     DataReset,
     /// 临时停止采集并确认落盘，不覆盖用户暂停截止时间。
     BeginMaintenance,
+    /// 除落盘和暂停外还须关闭文件连接，供 SQLCipher 更换数据库。
+    BeginDatabaseChange,
     /// UI 释放维护锁后刷新缓存，恢复先前的采集状态。可重试。
     EndMaintenance,
     /// 尽快让后台同步线程执行一次多端同步（设置页「立即同步」，或刚保存同步配置）
@@ -344,6 +346,7 @@ mod tests {
             },
             Request::DataReset,
             Request::BeginMaintenance,
+            Request::BeginDatabaseChange,
             Request::EndMaintenance,
             Request::SyncNow,
         ] {

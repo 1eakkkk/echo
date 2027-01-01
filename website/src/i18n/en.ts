@@ -214,19 +214,19 @@ export const en: Dict = {
   privacy: {
     eyebrow: "Privacy",
     title: "Counts, never content.",
-    body: "Echo knows you pressed 12,480 keys today, but not what you typed. By default everything stays on this PC, and you can opt in to multi-device sync.",
+    body: "Echo counts 12,480 keystrokes without saving what you typed. Activity stays on your PC by default. You can encrypt the local database and turn on end-to-end encryption for sync.",
     typed: "What you type",
     stored: "What Echo keeps",
     sample: "dont forget the 9am meeting",
     storedUnit: "keystrokes",
     promises: [
       { icon: "keyboard", title: "Counts only", text: "No typed text, and no record of the order of your keystrokes." },
-      { icon: "monitor", title: "Local by default", text: "Your data stays on your PC by default. No telemetry, no accounts. Multi-device sync is an optional storage feature (WebDAV, cloud drives, FTP/SMB) you turn on yourself." },
+      { icon: "monitor", title: "Local by default", text: "No Echo account or telemetry. The privacy overview shows what gets counted, encryption status and update settings." },
       { icon: "eye", title: "No window titles", text: "Echo knows the app, never which document or web page you had open." },
       { icon: "minus", title: "Choose what counts", text: "Exclude apps and folders, or limit tracking to an allowlist." },
       { icon: "pause", title: "Pause anytime", text: "Pause for 30 minutes, an hour or until tomorrow from the tray." },
-      { icon: "download", title: "Take it with you", text: "Export to CSV or JSON whenever you like. It's your data." },
-      { icon: "trash-2", title: "Wipe it", text: "Delete all usage records in one click, or when you uninstall." },
+      { icon: "download", title: "Take it with you", text: "Export to CSV or JSON anytime. Keep these unencrypted files in a safe place." },
+      { icon: "trash-2", title: "Clear your history", text: "Clear local records in Settings. Manage backups, exports and remote files separately." },
     ],
   },
   light: {
@@ -273,7 +273,7 @@ export const en: Dict = {
       },
       {
         q: "Does it connect to the internet?",
-        a: "Echo checks GitHub for updates by default. You can turn this off. If you use sync, signing in, previewing and syncing contact your chosen provider. Remote JSON files include app names, activity times, input counts, achievements and selected preferences. Use a private folder and an encrypted connection.",
+        a: "Echo checks GitHub for updates by default. You can turn this off. Sign-in, preview and sync contact your chosen provider. End-to-end encryption requires the same recovery key on every device. Save that key separately and remove any older plaintext files yourself.",
       },
       {
         q: "Can I track a gamepad?",

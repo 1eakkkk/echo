@@ -295,7 +295,7 @@ impl RemoteStore for AliStore {
             .entries(&dir)?
             .into_iter()
             .filter_map(|e| e.get("name").and_then(Value::as_str).map(str::to_owned))
-            .filter(|name| crate::document::is_slot_name(name))
+            .filter(|name| crate::document::is_remote_slot_name(name))
             .collect())
     }
 

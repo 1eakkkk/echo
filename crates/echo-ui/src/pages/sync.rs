@@ -10,6 +10,7 @@ use std::time::Duration;
 use echo_core::config::{Sync as SyncSettings, SyncProvider};
 use echo_core::daytime;
 use echo_core::ipc::{Request, Response};
+use echo_sync::encryption::SyncKey;
 use echo_sync::login;
 use echo_sync::store::Credentials;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -22,6 +23,7 @@ use crate::{AppWindow, SyncData, SyncOption, SyncSnapshotItem};
 struct PreviewToken {
     draft: SyncSettings,
     credentials: Credentials,
+    key: Option<SyncKey>,
     revision: String,
 }
 
@@ -43,9 +45,11 @@ pub struct SyncState {
 }
 
 mod browser;
+mod recovery;
 use browser::{open_in_browser, reset_browser_login, start_browser_login};
 
 pub fn setup(ui: &AppWindow, ctx: &std::rc::Rc<AppCtx>, state: &SyncState) {
+    recovery::setup(ui);
     let (cloud, servers): (Vec<_>, Vec<_>) = SyncProvider::ALL
         .into_iter()
         .partition(|p| p.uses_token_credential());
@@ -73,7 +77,7 @@ pub fn setup(ui: &AppWindow, ctx: &std::rc::Rc<AppCtx>, state: &SyncState) {
             if ui.global::<SyncData>().get_sync_busy() {
                 return;
             }
-            let (draft, creds) = match gather(&ui, &c, &s) {
+            let (draft, creds, key) = match gather(&ui, &c, &s) {
                 Ok(v) => v,
                 Err(e) => {
                     let d = ui.global::<SyncData>();
@@ -97,7 +101,8 @@ pub fn setup(ui: &AppWindow, ctx: &std::rc::Rc<AppCtx>, state: &SyncState) {
             let _ = std::thread::Builder::new()
                 .name("echo-sync-preview".into())
                 .spawn(move || {
-                    let result = echo_sync::service::preview(&cfg, &draft, &creds, now);
+                    let result =
+                        echo_sync::service::preview(&cfg, &draft, &creds, key.as_ref(), now);
                     let _ = weak2.upgrade_in_event_loop(move |ui| {
                         if seq != s2.seq.load(Ordering::Relaxed) {
                             return;
@@ -111,6 +116,7 @@ pub fn setup(ui: &AppWindow, ctx: &std::rc::Rc<AppCtx>, state: &SyncState) {
                                 *s2.preview.lock().unwrap() = Some(PreviewToken {
                                     draft: draft.clone(),
                                     credentials: p.updated_credentials.clone().unwrap_or(creds),
+                                    key,
                                     revision: p.revision,
                                 });
                                 if let Some(updated) = &p.updated_credentials {
@@ -144,7 +150,7 @@ pub fn setup(ui: &AppWindow, ctx: &std::rc::Rc<AppCtx>, state: &SyncState) {
             if ui.global::<SyncData>().get_sync_busy() {
                 return;
             }
-            let (mut draft, creds) = match gather(&ui, &c, &s) {
+            let (mut draft, creds, key) = match gather(&ui, &c, &s) {
                 Ok(v) => v,
                 Err(e) => {
                     let d = ui.global::<SyncData>();
@@ -154,12 +160,19 @@ pub fn setup(ui: &AppWindow, ctx: &std::rc::Rc<AppCtx>, state: &SyncState) {
                 }
             };
             let token = s.preview.lock().unwrap().clone();
-            let Some(token) = token.filter(|t| t.draft == draft && t.credentials == creds) else {
+            let Some(token) =
+                token.filter(|t| t.draft == draft && t.credentials == creds && t.key == key)
+            else {
                 let d = ui.global::<SyncData>();
                 d.set_sync_preview_ok(false);
                 d.set_sync_preview_text("请先点击「预览合并」，确认结果后再保存启用。".into());
                 return;
             };
+            let d = ui.global::<SyncData>();
+            if draft.end_to_end && d.get_key_generated() && !d.get_key_backed_up() {
+                d.set_key_feedback("请先备份恢复密钥，再确认保存。".into());
+                return;
+            }
             draft.enabled = true;
             let cfg = c.config().clone();
             let now = crate::clock::real_now();
@@ -175,14 +188,20 @@ pub fn setup(ui: &AppWindow, ctx: &std::rc::Rc<AppCtx>, state: &SyncState) {
                 .name("echo-sync-save".into())
                 .spawn(move || {
                     let result = (|| -> Result<Credentials, String> {
-                        let again = echo_sync::service::preview(&cfg, &draft2, &creds2, now)
-                            .map_err(|e| e.to_string())?;
+                        let again =
+                            echo_sync::service::preview(&cfg, &draft2, &creds2, key.as_ref(), now)
+                                .map_err(|e| e.to_string())?;
                         if again.revision != token.revision {
                             return Err("同步数据已变化，请重新点击「预览合并」后再保存。".into());
                         }
                         let final_creds = again.updated_credentials.unwrap_or(creds2);
-                        echo_sync::service::save_settings(&cfg, &draft2, &final_creds)
-                            .map_err(|e| e.to_string())?;
+                        echo_sync::service::save_settings(
+                            &cfg,
+                            &draft2,
+                            &final_creds,
+                            key.as_ref(),
+                        )
+                        .map_err(|e| e.to_string())?;
                         Ok(final_creds)
                     })();
                     let _ = tx.send(result);
@@ -263,7 +282,7 @@ pub fn setup(ui: &AppWindow, ctx: &std::rc::Rc<AppCtx>, state: &SyncState) {
     }
 
     {
-        let (weak, s) = (ui.as_weak(), state.clone());
+        let (weak, s, c) = (ui.as_weak(), state.clone(), ctx.clone());
         data.on_sync_configure_provider(move |index| {
             let Some(ui) = weak.upgrade() else { return };
             let d = ui.global::<SyncData>();
@@ -273,6 +292,14 @@ pub fn setup(ui: &AppWindow, ctx: &std::rc::Rc<AppCtx>, state: &SyncState) {
             }
             reset_browser_login(&ui, &s);
             let provider = SyncProvider::from_index(index.max(0) as usize);
+            let saved = &c.config().sync;
+            reset_key(&ui, saved.end_to_end);
+            if saved.end_to_end
+                && saved.provider == provider
+                && let Ok(Some((_, Some(key)))) = echo_sync::store::load_credentials(saved)
+            {
+                d.set_recovery_key(key.recovery_code().as_str().into());
+            }
             if provider.index() as i32 != d.get_sync_provider_index() {
                 d.set_sync_endpoint("".into());
                 d.set_sync_username("".into());
@@ -530,6 +557,15 @@ fn provider_meta(provider: SyncProvider) -> (&'static str, &'static str, &'stati
     }
 }
 
+fn reset_key(ui: &AppWindow, enabled: bool) {
+    let d = ui.global::<SyncData>();
+    d.set_encrypt_draft(enabled);
+    d.set_recovery_key("".into());
+    d.set_key_feedback("".into());
+    d.set_key_generated(false);
+    d.set_key_backed_up(false);
+}
+
 fn load_fields(ui: &AppWindow, ctx: &AppCtx, state: &SyncState) {
     reset_browser_login(ui, state);
     let sync = ctx.config().sync.clone();
@@ -544,8 +580,13 @@ fn load_fields(ui: &AppWindow, ctx: &AppCtx, state: &SyncState) {
     d.set_sync_auto(sync.enabled && sync.is_configured() && sync.auto_sync);
     d.set_sync_summary(sync.target_summary().into());
     d.set_sync_editing(false);
-
-    let stored = echo_sync::store::load_credentials(&sync).ok().flatten();
+    reset_key(ui, sync.end_to_end);
+    d.set_sync_encrypted(sync.end_to_end);
+    let stored = echo_sync::store::load_credentials(&sync)
+        .ok()
+        .flatten()
+        .map(|(c, _)| c);
+    d.set_key_missing(sync.end_to_end && stored.is_none());
     let stored_provider = if stored.is_some() {
         Some(sync.provider)
     } else {
@@ -592,7 +633,7 @@ fn gather(
     ui: &AppWindow,
     ctx: &AppCtx,
     state: &SyncState,
-) -> Result<(SyncSettings, Credentials), String> {
+) -> Result<(SyncSettings, Credentials, Option<SyncKey>), String> {
     let d = ui.global::<SyncData>();
     let provider = SyncProvider::from_index(d.get_sync_provider_index().max(0) as usize);
     let endpoint = d.get_sync_endpoint().trim().to_string();
@@ -634,6 +675,7 @@ fn gather(
         implicit_ftps: provider == SyncProvider::Ftps && d.get_sync_implicit_ftps(),
         allow_insecure_tls: provider.is_webdav() && d.get_sync_insecure(),
         auto_sync: old.auto_sync,
+        end_to_end: d.get_encrypt_draft(),
         ..Default::default()
     };
     let same_target = old.is_configured() && old.target_key() == draft.target_key();
@@ -672,7 +714,11 @@ fn gather(
     let creds = Credentials { username, password };
     let preview = state.preview.lock().unwrap();
     draft.profile = profile_for(&draft, &old, preview.as_ref());
-    Ok((draft, creds))
+    let key = draft
+        .end_to_end
+        .then(|| SyncKey::parse(&d.get_recovery_key()).map_err(|e| e.to_string()))
+        .transpose()?;
+    Ok((draft, creds, key))
 }
 
 // 新目标只在预览时分配身份；保存时复用预览中的身份，再核对完整配置和凭据。
@@ -783,6 +829,9 @@ fn poll_save_result(
                         creds,
                     });
                     d.set_sync_editing(false);
+                    reset_key(&ui, draft.end_to_end);
+                    d.set_sync_encrypted(draft.end_to_end);
+                    d.set_key_missing(false);
                     d.set_sync_configured(true);
                     d.set_sync_enabled(true);
                     d.set_sync_provider_name(draft.provider.label().into());
@@ -929,6 +978,7 @@ mod tests {
         draft.profile = profile_for(&draft, &old, None);
         let token = PreviewToken {
             draft: draft.clone(),
+            key: None,
             credentials: Credentials {
                 username: "alice".into(),
                 password: "test".into(),

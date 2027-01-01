@@ -14,6 +14,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
 use crate::model::{AppId, AppInfo, FlushBatch, NewApp, PresenceState};
 
+pub(crate) mod cipher;
+
 /// 当前 schema 版本（= 迁移个数）。
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
@@ -193,6 +195,8 @@ CREATE TABLE gamepad_button_hour (
 #[derive(Debug)]
 pub enum DbError {
     Sqlite(rusqlite::Error),
+    Protection(&'static str),
+    Io(std::io::Error),
     /// 数据库比程序新（例如降级安装），拒绝打开以免损坏数据。
     SchemaTooNew {
         found: i64,
@@ -204,6 +208,8 @@ impl fmt::Display for DbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DbError::Sqlite(e) => write!(f, "sqlite: {e}"),
+            DbError::Protection(message) => f.write_str(message),
+            DbError::Io(e) => write!(f, "读写数据库文件失败：{e}"),
             DbError::SchemaTooNew { found, supported } => {
                 write!(f, "数据库版本 {found} 比程序支持的 {supported} 新")
             }
@@ -215,8 +221,15 @@ impl std::error::Error for DbError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             DbError::Sqlite(e) => Some(e),
-            DbError::SchemaTooNew { .. } => None,
+            DbError::Io(e) => Some(e),
+            DbError::Protection(_) | DbError::SchemaTooNew { .. } => None,
         }
+    }
+}
+
+impl From<std::io::Error> for DbError {
+    fn from(e: std::io::Error) -> Self {
+        DbError::Io(e)
     }
 }
 
@@ -230,6 +243,8 @@ pub type Result<T> = std::result::Result<T, DbError>;
 
 pub struct Db {
     conn: Connection,
+    // 声明在 conn 之后，确保连接关闭（含 WAL 收尾）后才释放共享锁。
+    lease: Option<std::fs::File>,
 }
 
 fn now_unix() -> i64 {
@@ -244,7 +259,12 @@ impl Db {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        Self::setup(Connection::open(path)?)
+        let lease = cipher::lease(path, false)?;
+        let conn = Connection::open(path)?;
+        cipher::unlock(&conn, path)?;
+        let mut db = Self::setup(conn)?;
+        db.lease = lease;
+        Ok(db)
     }
 
     /// 内存数据库（测试用）。
@@ -254,12 +274,14 @@ impl Db {
 
     /// 只读打开（UI 用）。数据库必须已经由 daemon 创建；版本比程序新时返回 [`DbError::SchemaTooNew`]。
     pub fn open_readonly(path: &Path) -> Result<Db> {
+        let lease = cipher::lease(path, true)?;
         let conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        cipher::unlock(&conn, path)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
-        let db = Db { conn };
+        let db = Db { conn, lease };
         let found = db.schema_version()?;
         if found > SCHEMA_VERSION {
             return Err(DbError::SchemaTooNew {
@@ -275,7 +297,7 @@ impl Db {
         // 内存库不支持 WAL，会返回 "memory"，忽略即可
         let _: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
         conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
-        let mut db = Db { conn };
+        let mut db = Db { conn, lease: None };
         db.migrate()?;
         Ok(db)
     }

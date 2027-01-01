@@ -120,6 +120,10 @@ impl AppCtx {
         slot.as_ref().map(f)
     }
 
+    pub fn release_database(&self) {
+        self.db.borrow_mut().take();
+    }
+
     /// 页面被切换到前台时回调（第一次显示时加载数据、每次进入时刷新等）。
     pub fn on_page_shown(&self, f: impl Fn(Page) + 'static) {
         self.page_listeners.borrow_mut().push(Box::new(f));

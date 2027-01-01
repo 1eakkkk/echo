@@ -42,12 +42,18 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         data.set_auto_update(u.auto_check && u.auto_install);
     }
 
-    let c = ctx.clone();
+    let (weak, c) = (ui.as_weak(), ctx.clone());
     data.on_set_auto_update(move |on| {
-        c.update_config(|cfg| {
+        let saved = c.update_config(|cfg| {
             cfg.update.auto_check = on;
             cfg.update.auto_install = on;
         });
+        if let Some(ui) = weak.upgrade() {
+            let d = ui.global::<SettingsData>();
+            d.set_update_save_failed(!saved);
+            let cfg = c.config();
+            d.set_auto_update(cfg.update.auto_check && cfg.update.auto_install);
+        }
     });
 
     let weak = ui.as_weak();
@@ -78,7 +84,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     });
 
     // 打开界面时：允许自动检查且到了时间（或者上次已经看到新版本），后台悄悄查一次
-    let auto = ctx.config().update.auto_check;
+    let auto = ctx.read_config().is_some_and(|cfg| cfg.update.auto_check);
     let state = UpdateState::path()
         .map(|p| UpdateState::load(&p))
         .unwrap_or_default();

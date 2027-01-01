@@ -31,9 +31,22 @@ export global SyncData {
     in-out property <bool> sync-auto: false;
     in property <bool> sync-configured;
     in property <bool> sync-enabled;
+    in property <bool> sync-encrypted;
+    in property <bool> key-missing;
+    in-out property <bool> encrypt-draft;
+    in-out property <string> recovery-key;
+    in-out property <string> key-feedback;
+    in-out property <bool> key-generated;
+    in-out property <bool> key-backed-up;
+    callback generate-key();
+    callback copy-key();
     in property <bool> sync-busy;
-    in property <bool> sync-preview-ok;
-    in property <string> sync-preview-text;
+    in-out property <bool> sync-preview-ok;
+    in-out property <string> sync-preview-text;
+    public function invalidate-preview() {
+        sync-preview-ok = false;
+        sync-preview-text = "";
+    }
     in property <string> sync-status-text: "未启用多端同步";
     in property <bool> sync-status-danger;
     in property <string> sync-provider-name: "WebDAV";
@@ -150,6 +163,23 @@ export component SyncSection inherits VerticalLayout {
                 clicked => { SyncData.sync-configure-provider(SyncData.sync-provider-index); }
             }
         }
+        if SyncData.sync-configured: Divider { }
+        if SyncData.sync-configured: SettingRow {
+            title: "端到端加密";
+            description: SyncData.key-missing ? "此账户无法读取密钥，请重新填写恢复密钥。"
+                : SyncData.sync-encrypted ? "已启用。其他设备需要同一把恢复密钥才能读取加密文件。"
+                : "未开启。存储服务可以读取同步文件。";
+            description-danger: SyncData.key-missing;
+            Button {
+                text: SyncData.sync-encrypted ? "管理密钥" : "设置加密";
+                icon: Icons.lock-keyhole;
+                enabled: !SyncData.sync-busy;
+                clicked => {
+                    SyncData.sync-configure-provider(SyncData.sync-provider-index);
+                    SyncData.encrypt-draft = true;
+                }
+            }
+        }
         Divider { }
         SettingRow {
             title: "自动同步";
@@ -189,7 +219,9 @@ export component SyncSection inherits VerticalLayout {
             style: Theme.caption;
         }
         Label {
-            text: "同步文件可由存储服务读取。停用后，云端文件会保留。";
+            text: SyncData.sync-encrypted
+                ? "存储服务仍能看到文件名、大小和更新时间。此前的明文文件需自行清理。"
+                : "可开启端到端加密保护同步内容。停用同步后，云端文件仍会保留。";
             wrap: word-wrap;
             color: Theme.text-2;
             style: Theme.caption;
@@ -447,8 +479,10 @@ export component SyncDialogs {
 
         card := Rectangle {
             width: min(680px, root.width - 2 * Theme.space-24);
-            height: min((SyncData.sync-provider-uses-token ? 348px : 406px)
-                + (SyncData.sync-preview-text != "" ? 56px : 0px)
+            height: min((SyncData.sync-provider-uses-token ? 416px : 462px)
+                + (SyncData.encrypt-draft ? 74px : 0px)
+                + (SyncData.key-generated && SyncData.encrypt-draft ? 48px : 0px)
+                + (SyncData.sync-preview-text != "" ? 52px : 0px)
                 + (SyncData.sync-login-text != "" ? 32px : 0px), root.height - 2 * Theme.space-24);
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
@@ -466,8 +500,8 @@ export component SyncDialogs {
             TouchArea { }
 
             VerticalLayout {
-                padding: Theme.space-24;
-                spacing: Theme.space-12;
+                padding: Theme.space-20;
+                spacing: Theme.space-8;
 
                 HorizontalLayout {
                     spacing: Theme.space-8;
@@ -487,7 +521,8 @@ export component SyncDialogs {
                 }
                 Label {
                     horizontal-stretch: 1;
-                    text: "所有设备请使用同一目录。预览会读取已有记录，确认前不会上传。";
+                    text: SyncData.sync-provider-help != "" ? SyncData.sync-provider-help
+                        : "所有设备请使用同一目录。预览会读取已有记录，确认前不会上传。";
                     style: Theme.caption;
                     color: Theme.text-2;
                     wrap: word-wrap;
@@ -500,6 +535,12 @@ export component SyncDialogs {
                     inset-x: 0px;
                     inset-top: Theme.space-4;
                     inset-bottom: Theme.space-4;
+                    changed content-height => {
+                        if (SyncData.key-generated) { self.scroll-y = min(0px, self.visible-height - self.content-height); }
+                    }
+                    changed visible-height => {
+                        if (SyncData.key-generated) { self.scroll-y = min(0px, self.visible-height - self.content-height); }
+                    }
                     VerticalLayout {
                         spacing: Theme.space-8;
                         padding-right: Theme.space-8;
@@ -590,13 +631,6 @@ export component SyncDialogs {
                                 wrap: word-wrap;
                             }
                         }
-                        if SyncData.sync-provider-help != "": Label {
-                            horizontal-stretch: 1;
-                            text: SyncData.sync-provider-help;
-                            style: Theme.caption;
-                            color: Theme.text-2;
-                            wrap: word-wrap;
-                        }
                         if SyncData.sync-provider-is-webdav: Divider { }
                         if SyncData.sync-provider-is-webdav: SettingRow {
                             title: "跳过 HTTPS 证书验证";
@@ -617,17 +651,83 @@ export component SyncDialogs {
                                 checked <=> SyncData.sync-implicit-ftps;
                             }
                         }
-                        if SyncData.sync-preview-text != "": Label {
-                            horizontal-stretch: 1;
-                            text: SyncData.sync-preview-text;
-                            color: SyncData.sync-preview-ok ? Theme.text : Theme.text-2;
-                            wrap: word-wrap;
+                        Divider { }
+                        SettingRow {
+                            title: "端到端加密";
+                            description: SyncData.encrypt-draft
+                                ? "只上传加密副本。旧明文文件需在存储服务中自行清理。"
+                                : "关闭时，存储服务可以读取应用名称、使用时段和键鼠统计。";
+                            Switch {
+                                accessible-name: "端到端加密";
+                                checked <=> SyncData.encrypt-draft;
+                                enabled: !SyncData.sync-busy && !SyncData.sync-login-busy;
+                                toggled(value) => { SyncData.invalidate-preview(); }
+                            }
+                        }
+                        if SyncData.encrypt-draft: VerticalLayout {
+                            spacing: Theme.space-8;
+                            HorizontalLayout {
+                                spacing: Theme.space-12;
+                                cross-axis-alignment: center;
+                                Label { width: 88px; text: "恢复密钥"; color: Theme.text-2; }
+                                SettingsTextField {
+                                    enabled: !SyncData.sync-busy && !SyncData.sync-login-busy;
+                                    password: true;
+                                    placeholder: "新设备请粘贴已有密钥";
+                                    text <=> SyncData.recovery-key;
+                                    field-name: "恢复密钥";
+                                    edited => {
+                                        SyncData.invalidate-preview();
+                                        SyncData.key-feedback = "";
+                                        SyncData.key-backed-up = false;
+                                        if (SyncData.recovery-key == "") { SyncData.key-generated = false; }
+                                    }
+                                }
+                                if SyncData.recovery-key == "": Button {
+                                    text: "生成密钥";
+                                    enabled: !SyncData.sync-busy && !SyncData.sync-login-busy;
+                                    clicked => {
+                                        SyncData.invalidate-preview();
+                                        SyncData.generate-key();
+                                    }
+                                }
+                                if SyncData.recovery-key != "": Button {
+                                    icon: Icons.copy;
+                                    text: "复制密钥";
+                                    enabled: !SyncData.sync-busy;
+                                    clicked => { SyncData.copy-key(); }
+                                }
+                            }
+                            Label {
+                                horizontal-stretch: 1;
+                                text: SyncData.key-feedback != "" ? SyncData.key-feedback
+                                    : "首台设备生成密钥，其他设备粘贴同一把密钥。丢失后无法找回。";
+                                style: Theme.caption;
+                                color: Theme.text-2;
+                                wrap: word-wrap;
+                            }
+                            if SyncData.key-generated: HorizontalLayout {
+                                spacing: Theme.space-8;
+                                cross-axis-alignment: center;
+                                Label { text: "我已单独备份恢复密钥"; horizontal-stretch: 1; }
+                                Switch {
+                                    accessible-name: "我已单独备份恢复密钥";
+                                    checked <=> SyncData.key-backed-up;
+                                    enabled: !SyncData.sync-busy;
+                                }
+                            }
                         }
                     }
                 }
 
                 Divider { }
-
+                if SyncData.sync-preview-text != "": Label {
+                    horizontal-stretch: 1;
+                    text: SyncData.sync-preview-text;
+                    color: SyncData.sync-preview-ok || SyncData.sync-busy ? Theme.text : Theme.danger;
+                    wrap: word-wrap;
+                    style: Theme.caption;
+                }
                 HorizontalLayout {
                     spacing: Theme.space-8;
                     alignment: end;
@@ -646,7 +746,8 @@ export component SyncDialogs {
                     if SyncData.sync-preview-ok: Button {
                         kind: ButtonKind.primary;
                         text: "保存并启用";
-                        enabled: !SyncData.sync-busy && !SyncData.sync-login-busy && SyncData.sync-preview-ok;
+                        enabled: !SyncData.sync-busy && !SyncData.sync-login-busy && SyncData.sync-preview-ok
+                            && (!SyncData.encrypt-draft || !SyncData.key-generated || SyncData.key-backed-up);
                         clicked => { SyncData.sync-save(); }
                     }
                 }

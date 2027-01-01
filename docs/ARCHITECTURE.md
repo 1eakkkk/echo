@@ -35,6 +35,7 @@
 - 主页和键盘页检查最后输入时间，250 ms 内的变化合并查询。当前屏幕期间和无新输入时约每秒刷新。查询线程只缓存同一只读连接、同一期间、同一 SQLite `data_version` 下的已落盘汇总。每次复制后再并入 `LiveDelta`，并按原始应用 ID 的展示映射聚合。历史期间只在进入、切换时加载，最小化时不做定时查询。
 - 别名和成员关系保存在 `meta.app.display.v1`。原始应用表、前台区间、排除判断和额度按原应用保留。展示规则跟随本机数据库，导入时不套用源文件的 ID。
 - 导入、删除通过按数据目录区分的维护互斥量协调。后台在线时必须先确认 `BeginMaintenance` 暂停并落盘，操作结束释放锁，`EndMaintenance` 或后台下一次检查恢复原暂停截止时间。后台未运行时持有单实例锁。导出使用独立读事务。维护后丢弃旧查询线程的过期结果，避免重用已失效的应用 ID。
+- 本机数据库加密复用同步锁和维护锁。`BeginDatabaseChange` 在落盘后释放后台数据库连接。正常连接持有共享文件锁，转换则独占锁，先结束 WAL，再用 SQLCipher 导出同目录副本，重新打开并检查完整性、表行数和加密状态后原子替换。密钥由当前用户的 DPAPI 保护。后台重开失败时保持暂停。详见[隐私与加密](PRIVACY.md)。
 - [第三方导入](IMPORT.md)在预览时读取一次源文件，确认后重新核对记录规则和日期冲突。KeyStats 按源日期补充键鼠汇总，查询时本机记录优先。Tai 应用用时独立展示。两类数据都不生成原生事件，不参与成就和额度提醒。
 - 解锁、累计游标和待庆祝列表在同一事务中提交。系统通知只在成功提交后尝试。卡片按 ID 逐张确认，读改写过程持有 SQLite 写锁。
 
@@ -114,7 +115,8 @@ Echo/
 |---|---|
 | `windows-sys` | daemon 的 Win32 调用（比 `windows` 编译更快、体积更小） |
 | `windows` | Toast 和媒体播放状态等 WinRT 接口 |
-| `rusqlite` (bundled) | 数据库 |
+| `rusqlite` (bundled-sqlcipher-vendored-openssl) | SQLite 和可选的本机数据库加密 |
+| `chacha20poly1305` | 同步文件的端到端加密和认证 |
 | `slint` | 界面（仅 echo-ui） |
 | `serde` + `toml` | 配置 |
 | `time` | 日期计算 |
@@ -244,6 +246,6 @@ CREATE TABLE gamepad_button_hour (hour_ts INTEGER, button INTEGER, count INTEGER
 其他系统集成：
 
 - **单实例**：用命名 Mutex。
-- **多端同步（可选）**：`crates/echo-sync` 实现因果合并文档（`SyncDocument`）、便携快照（`config` 部分字段 + 成就 + 每台设备每日汇总）、同步前快照与回滚（`snapshots.rs`）、DPAPI 加密凭据与状态文件，以及 10 种存储渠道适配（`providers/`）：WebDAV 标准（公开快照 `echo-sync.json` + 条件写入日志 `echo-webdav-state.json`）、WebDAV 兼容模式，以及阿里云盘、夸克网盘、天翼云盘、中国移动云盘、腾讯微云、FTP、FTPS、SMB（后 9 种统一走每台设备 `<actor>.a/b.json` 轮换槽）。daemon 的后台线程（`echo-daemon/src/sync.rs`）每 120 秒或收到 `Request::SyncNow` 时调用 `echo_sync::service::sync_now`；合并到的其他设备每日汇总写入 `sync_focus` / `sync_input` / `sync_key_hour` / `sync_shortcut`，`echo_core::stats` 查询自动 UNION，本机自己的记录只上传不写入 `sync_*`。设置页「多端同步」分组包含存储服务显示与更改、网盘与服务器分栏选择、服务配置弹窗（只读预览 / 保存并启用）、同步状态 / 立即同步 / 停用、自动同步，以及同步前快照与一键回滚；预览 / 同步共用按数据目录隔离的命名互斥锁。详细设计见 [SYNC.md](SYNC.md)。默认不启用，保持离线、无账号、无遥测。
+- **多端同步（可选）**：`crates/echo-sync` 实现因果合并文档（`SyncDocument`）、便携快照（`config` 部分字段 + 成就 + 每台设备每日汇总）、同步前快照与回滚（`snapshots.rs`）、DPAPI 加密凭据与状态文件，以及 10 种存储渠道适配（`providers/`）：WebDAV 标准（公开快照 `echo-sync.json` + 条件写入日志 `echo-webdav-state.json`）、WebDAV 兼容模式，以及阿里云盘、夸克网盘、天翼云盘、中国移动云盘、腾讯微云、FTP、FTPS、SMB（后 9 种统一走每台设备 `<actor>.a/b.json` 轮换槽）。daemon 的后台线程（`echo-daemon/src/sync.rs`）每 120 秒或收到 `Request::SyncNow` 时调用 `echo_sync::service::sync_now`；合并到的其他设备每日汇总写入 `sync_focus` / `sync_input` / `sync_key_hour` / `sync_shortcut`，`echo_core::stats` 查询自动 UNION，本机自己的记录只上传不写入 `sync_*`。设置页「多端同步」分组包含存储服务显示与更改、网盘与服务器分栏选择、服务配置弹窗（只读预览 / 保存并启用）、同步状态 / 立即同步 / 停用、自动同步，以及同步前快照与一键回滚；预览 / 同步共用按数据目录隔离的命名互斥锁。详细设计见 [SYNC.md](SYNC.md)。默认不启用同步。端到端加密可选，统一在存储渠道适配器外进行加密和认证。
 - **更新**：默认的另一项联网功能，可在「设置 → 通用 → 自动更新」关闭。daemon 开机 10 分钟后、之后每 6 小时启动一次 `Echo.exe --update-check`（不开窗口），它按 `update.json` 节流到约一天一次，用 WinHTTP 请求 GitHub `releases/latest`（`echo_core::update`）。发现新版本、允许自动安装、主窗口没打开、且是安装版时：下载 `Echo-Setup-<版本>.exe` 到 `%TEMP%\Echo-update`，按 GitHub 资源的 `digest` 校验 SHA-256，再以 `/VERYSILENT` 运行；同一版本只自动尝试一次。设置页「关于」可手动检查并「立即更新」（`/SILENT /relaunch=1`，装完重新打开界面）。不上传任何记录。
 - **发版**：推送 `v*` 标签触发 `.github/workflows/release.yml`：校验标签与 `Cargo.toml` 版本一致 → release 构建 → Inno Setup 打包 → 创建 Release（安装包 + `SHA256SUMS.txt`）→ 重新部署官网。版本号用 `scripts/release.ps1 <版本>` 修改并打标签。

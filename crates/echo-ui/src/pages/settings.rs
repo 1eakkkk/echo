@@ -7,6 +7,7 @@
 
 mod appearance;
 pub(crate) mod migration;
+mod privacy;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -77,7 +78,10 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
                 }
                 crate::pages::sync::on_shown(&ui, &c, &st.sync);
             }
-            3 => refresh_status(&ui, &c, &st),
+            3 => {
+                refresh_status(&ui, &c, &st);
+                privacy::refresh(&ui, &c);
+            }
             5 if ui.global::<DeveloperData>().get_enabled() => {
                 ui.global::<DeveloperData>().invoke_refresh()
             }
@@ -419,6 +423,7 @@ fn sync_excluded_db(ctx: &AppCtx) {
 // ---------------------------------------------------------------- 隐私与数据
 
 fn setup_privacy(ui: &AppWindow, ctx: &Rc<AppCtx>, state: &Rc<State>) {
+    privacy::setup(ui, ctx);
     let data = ui.global::<SettingsData>();
 
     let (weak, c, s) = (ui.as_weak(), ctx.clone(), state.clone());

@@ -22,6 +22,7 @@ cargo run --release --manifest-path tools/icon-gen/Cargo.toml -- wizard [大图�
 前置条件：
 
 - Rust 工具链（见根目录 CLAUDE.md）。
+- Windows 原生 Perl（如 Strawberry Perl）和 Visual Studio C++ 构建工具。首次构建会编译 SQLCipher 和 OpenSSL 并静态链接，安装后的用户无需另装这些工具。
 - **Inno Setup 6.3 或更高**（脚本用了 `x64compatible`）：`winget install JRSoftware.InnoSetup`。
   `package.ps1` 会在 `%ProgramFiles(x86)%\Inno Setup 6`、`%ProgramFiles%\Inno Setup 6`、`%LOCALAPPDATA%\Programs\Inno Setup 6` 和 PATH 里找 `ISCC.exe`。
 

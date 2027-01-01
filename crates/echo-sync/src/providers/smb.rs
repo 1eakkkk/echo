@@ -178,7 +178,8 @@ impl RemoteStore for SmbStore {
         let mut names = Vec::new();
         for entry in entries.flatten() {
             let name = entry.file_name().into_string().unwrap_or_default();
-            if crate::document::is_slot_name(&name) && entry.file_type().is_ok_and(|t| t.is_file())
+            if crate::document::is_remote_slot_name(&name)
+                && entry.file_type().is_ok_and(|t| t.is_file())
             {
                 names.push(name);
             }
@@ -187,7 +188,7 @@ impl RemoteStore for SmbStore {
     }
 
     fn read(&self, name: &str, limit: usize) -> Result<RemoteFile> {
-        if !crate::document::is_slot_name(name) {
+        if !crate::document::is_remote_slot_name(name) {
             return Err(SyncError::new("同步文件名无效"));
         }
         self.ensure_connected()?;
@@ -220,7 +221,7 @@ impl RemoteStore for SmbStore {
         _condition: WriteCondition<'_>,
         limit: usize,
     ) -> Result<bool> {
-        if !crate::document::is_slot_name(name) {
+        if !crate::document::is_remote_slot_name(name) {
             return Err(SyncError::new("同步文件名无效"));
         }
         if bytes.len() > limit {

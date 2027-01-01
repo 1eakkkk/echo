@@ -50,7 +50,7 @@ pub(crate) fn sync_folder(settings: &SyncSettings) -> String {
 }
 
 pub(crate) fn require_slot_name(name: &str) -> Result<()> {
-    if crate::document::is_slot_name(name) {
+    if crate::document::is_remote_slot_name(name) {
         Ok(())
     } else {
         Err(SyncError::new("同步文件名无效"))

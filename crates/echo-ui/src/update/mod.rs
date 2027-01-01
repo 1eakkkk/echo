@@ -143,9 +143,10 @@ fn run_background() -> i32 {
     let Some(_guard) = crate::single_instance::acquire_named(r"Local\Echo.Updater") else {
         return 0;
     };
-    let config = echo_core::paths::config_path()
-        .map(|p| Config::load_or_default(&p))
-        .unwrap_or_default();
+    let Ok(config) = echo_core::paths::config_path().and_then(|p| Config::load(&p)) else {
+        echo_core::log_warn!("无法确认自动更新设置，已跳过后台检查");
+        return 1;
+    };
     if !config.update.auto_check {
         return 0;
     }

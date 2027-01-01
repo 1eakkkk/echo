@@ -47,6 +47,10 @@ pub trait RemoteStore {
     fn list(&self) -> Result<Vec<String>>;
     /// 读取一个文件；不存在返回 `bytes = None`。大小超过 `limit` 视为错误。
     fn read(&self, name: &str, limit: usize) -> Result<RemoteFile>;
+    /// 标准 WebDAV 的非加密客户端先确认目录里没有加密副本。
+    fn exists(&self, name: &str, limit: usize) -> Result<bool> {
+        Ok(self.read(name, limit)?.bytes.is_some())
+    }
     /// 写入一个文件。条件失败（412）返回 `false`，成功返回 `true`。
     fn write(
         &self,
@@ -73,6 +77,10 @@ impl<T: RemoteStore + ?Sized> RemoteStore for &T {
 
     fn read(&self, name: &str, limit: usize) -> Result<RemoteFile> {
         (**self).read(name, limit)
+    }
+
+    fn exists(&self, name: &str, limit: usize) -> Result<bool> {
+        (**self).exists(name, limit)
     }
 
     fn write(
@@ -550,6 +558,17 @@ unsafe fn query_etag(req: *mut c_void) -> Option<String> {
 }
 
 impl RemoteStore for WebDavClient {
+    fn exists(&self, name: &str, limit: usize) -> Result<bool> {
+        Self::check_name(name)?;
+        let response = self.request("HEAD", &self.endpoint.url_path(name), &[], None, 64 * 1024)?;
+        match response.status {
+            200..=299 => Ok(true),
+            404 => Ok(false),
+            405 | 501 => Ok(self.read(name, limit)?.bytes.is_some()),
+            status => Err(self.fail(status, "WebDAV 检查加密文件失败")),
+        }
+    }
+
     fn prepare(&self) -> Result<()> {
         self.mkcol_path(&self.endpoint.path).map_err(|e| {
             if e.0.starts_with("WebDAV 创建目录失败") {
@@ -625,7 +644,12 @@ impl WebDavClient {
     fn put(&self, path: &str, bytes: &[u8], condition: WriteCondition<'_>) -> Result<Response> {
         let mut headers = vec![(
             "Content-Type".to_owned(),
-            "application/json; charset=utf-8".to_owned(),
+            if path.ends_with(".enc") {
+                "application/octet-stream"
+            } else {
+                "application/json; charset=utf-8"
+            }
+            .to_owned(),
         )];
         match condition {
             WriteCondition::Create => headers.push(("If-None-Match".to_owned(), "*".to_owned())),
@@ -688,7 +712,7 @@ fn parse_propfind_names(xml: &str, endpoint: &Endpoint) -> Option<Vec<String>> {
         if tail.is_empty() || tail.contains('/') {
             continue;
         }
-        if crate::document::is_slot_name(tail) {
+        if crate::document::is_remote_slot_name(tail) {
             out.insert(tail.to_owned());
         }
     }

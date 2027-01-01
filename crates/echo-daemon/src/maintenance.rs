@@ -27,12 +27,27 @@ fn released(lock: &OwnedHandle) -> bool {
 }
 
 impl Daemon {
+    pub fn begin_database_change(&mut self) -> Response {
+        self.detach_for_change(maintenance_lock())
+    }
+
+    fn detach_for_change(&mut self, lock: OwnedHandle) -> Response {
+        let Ok(placeholder) = echo_core::Db::open_in_memory() else {
+            return Response::Error {
+                message: "无法准备数据库维护".into(),
+            };
+        };
+        let result = self.pause_for_maintenance(lock);
+        if result == Response::Ok {
+            // 已确认落盘且维护锁有效。持锁期间 tick、采集和 flush 均暂停。
+            self.db = placeholder;
+            self.db_detached = true;
+        }
+        result
+    }
+
     pub fn begin_maintenance(&mut self) -> Response {
-        let name = wide(echo_core::paths::instance_name(MAINTENANCE_MUTEX));
-        // SAFETY: name 是 NUL 结尾的 UTF-16，OwnedHandle 负责关闭。
-        let lock =
-            OwnedHandle(unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, FALSE, name.as_ptr()) });
-        self.pause_for_maintenance(lock)
+        self.pause_for_maintenance(maintenance_lock())
     }
 
     fn pause_for_maintenance(&mut self, lock: OwnedHandle) -> Response {
@@ -65,6 +80,17 @@ impl Daemon {
         if !released(lock) {
             return false;
         }
+        if self.db_detached {
+            // UI 意外退出时也按磁盘实际格式重新打开。失败则保留暂停，下一次 tick 重试。
+            if !self.db_path.is_file() {
+                return false;
+            }
+            let Ok(db) = echo_core::Db::open(&self.db_path) else {
+                return false;
+            };
+            self.db = db;
+            self.db_detached = false;
+        }
         self.maintenance = None;
         // 暂停期间可能收到锁屏等系统事件，保留这些待写事件。
         self.apps.clear();
@@ -83,6 +109,12 @@ impl Daemon {
             self.refresh_tray(now);
         }
     }
+}
+
+fn maintenance_lock() -> OwnedHandle {
+    let name = wide(echo_core::paths::instance_name(MAINTENANCE_MUTEX));
+    // SAFETY: name 是 NUL 结尾的 UTF-16，OwnedHandle 负责关闭。
+    OwnedHandle(unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, FALSE, name.as_ptr()) })
 }
 
 #[cfg(test)]
@@ -126,6 +158,35 @@ mod tests {
         d.rec.set_locked(true, now_unix());
         d.rec.push_event(SysEventKind::Lock, now_unix());
         d
+    }
+
+    #[test]
+    fn database_change_flushes_reopens_and_pauses_until_key_returns() {
+        let dir = std::env::temp_dir().join(format!("echo-db-change-{}", std::process::id()));
+        let path = dir.join("echo.db");
+        let mut d = daemon();
+        d.db = Db::open(&path).unwrap();
+        d.db_path = path.clone();
+        d.db.meta_set("preserved", "yes").unwrap();
+        with_lock(|lock, abandon| {
+            assert_eq!(d.detach_for_change(lock), Response::Ok);
+            assert!(d.db_detached && d.rec.pending().is_empty());
+            assert!(!d.finish_maintenance());
+            Db::set_encrypted(&path, true).unwrap();
+            let key_path = dir.join("echo.db.key");
+            let key = std::fs::read(&key_path).unwrap();
+            std::fs::remove_file(&key_path).unwrap();
+            abandon();
+            assert!(!d.finish_maintenance());
+            assert!(d.rec.is_paused());
+            std::fs::write(key_path, key).unwrap();
+            assert!(d.finish_maintenance());
+            assert!(!d.rec.is_paused() && !d.db_detached);
+            assert!(d.db.is_encrypted().unwrap());
+            assert_eq!(d.db.meta_get("preserved").unwrap().as_deref(), Some("yes"));
+        });
+        drop(d);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

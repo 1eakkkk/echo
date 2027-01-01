@@ -32,6 +32,11 @@ pub fn is_actor(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// 存储服务只接受协议规定的明文槽和独立的加密槽，不放宽路径校验。
+pub fn is_remote_slot_name(name: &str) -> bool {
+    is_slot_name(name.strip_suffix(".enc").unwrap_or(name))
+}
+
 /// 同步槽文件名：`<actor>.a.json` / `<actor>.b.json`。
 pub fn is_slot_name(name: &str) -> bool {
     let mut parts = name.split('.');
@@ -598,5 +603,14 @@ mod tests {
         assert!(!is_slot_name("foo.a.json"));
         assert!(!is_slot_name(&format!("{}.c.json", actor('a'))));
         assert!(!is_slot_name(&format!("{}.a.json.bak", actor('a'))));
+        assert!(is_remote_slot_name(&format!("{}.a.json.enc", actor('a'))));
+        assert!(!is_remote_slot_name(&format!(
+            "{}.a.json.enc.enc",
+            actor('a')
+        )));
+        assert!(!is_remote_slot_name(&format!(
+            "../{}.b.json.enc",
+            actor('a')
+        )));
     }
 }

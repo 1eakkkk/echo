@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::document::{SyncDocument, SyncSlot};
+use crate::encryption::{ProtectedStore, SyncKey};
 use crate::error::{Result, SyncError};
 use crate::exchange::{PreviewResult, SyncExchange, UpstreamWebDavExchange};
 use crate::json::json_sha256;
@@ -90,13 +91,17 @@ fn local_document_for_preview(
     profile_id: &str,
     local: &Snapshot,
     now_ms: i64,
+    encrypted: bool,
 ) -> Result<(SyncDocument, bool)> {
     let saved = state.profiles.get(profile_id);
     let actor = saved.map_or(state.device_id.as_str(), |p| p.actor.as_str());
     let mut doc = saved.map(|p| p.document.clone()).unwrap_or_default();
     let baseline = saved.map(|p| &p.baseline).cloned().unwrap_or_default();
     apply_local_changes(&mut doc, local, &baseline, actor, now_ms, saved.is_none())?;
-    Ok((doc, saved.is_some_and(|p| p.upstream_established)))
+    Ok((
+        doc,
+        saved.is_some_and(|p| p.upstream_established && p.encrypted == encrypted),
+    ))
 }
 
 fn count_days(snapshot: &Snapshot, actor: Option<&str>, own_actor: &str) -> usize {
@@ -142,18 +147,20 @@ pub fn preview(
     cfg: &Config,
     settings: &SyncSettings,
     credentials: &Credentials,
+    key: Option<&SyncKey>,
     now: i64,
 ) -> Result<SyncPreview> {
     let db_path = paths::db_path().map_err(|e| SyncError::new(format!("无法定位数据目录：{e}")))?;
     let state_path = store::state_path()?;
     let remote = crate::providers::create_store(settings, credentials)?;
+    let protected = ProtectedStore::new(remote.as_ref(), settings.end_to_end, key)?;
     let mut preview = preview_with_store(
         cfg,
         settings,
         &credentials.username,
         &db_path,
         &state_path,
-        remote.as_ref(),
+        &protected,
         now,
     )?;
     preview.updated_credentials = remote.updated_credentials();
@@ -179,7 +186,7 @@ pub(crate) fn preview_with_store<R: RemoteStore + ?Sized>(
         .map_or(state.device_id.as_str(), |p| p.actor.as_str());
     let local = capture_local(db.conn(), cfg, actor)?;
     let (doc, require_journal) =
-        local_document_for_preview(&state, &profile_id, &local, now * 1000)?;
+        local_document_for_preview(&state, &profile_id, &local, now * 1000, settings.end_to_end)?;
 
     let (merged, remote_snapshot, exchange_revision) = match settings.provider {
         SyncProvider::WebDav => {
@@ -253,6 +260,7 @@ pub(crate) fn preview_with_store<R: RemoteStore + ?Sized>(
         .collect();
     let revision = json_sha256(&json!([
         settings.target_key(),
+        settings.end_to_end,
         username,
         profile_id,
         exchange_revision,
@@ -275,6 +283,15 @@ pub(crate) fn preview_with_store<R: RemoteStore + ?Sized>(
         .as_ref()
         .is_some_and(|s| !s.values.is_empty());
     preview.summary = summarize(&preview, has_remote);
+    if settings.end_to_end {
+        preview
+            .summary
+            .push_str("将使用独立的加密文件，旧明文由你在存储服务中清理。");
+    } else if cfg.sync.end_to_end {
+        preview
+            .summary
+            .push_str("关闭加密后，合并的记录将以可读 JSON 上传。");
+    }
     Ok(preview)
 }
 
@@ -288,22 +305,23 @@ fn read_config(config_path: &Path) -> Result<Config> {
 }
 
 /// 与后台同步互斥。配置写入失败时恢复原目标的凭据。
-pub fn save_settings(before: &Config, settings: &SyncSettings, creds: &Credentials) -> Result<()> {
+pub fn save_settings(
+    before: &Config,
+    settings: &SyncSettings,
+    creds: &Credentials,
+    key: Option<&SyncKey>,
+) -> Result<()> {
     let _lock = acquire_lock(LOCK_TIMEOUT)?;
     let path = paths::config_path().map_err(|e| SyncError::new(format!("无法定位配置：{e}")))?;
     let mut config = read_config(&path)?;
     if config.sync != before.sync {
         return Err(SyncError::new("同步目标已变化，请重新预览"));
     }
-    let previous = load_credentials(&config.sync).ok().flatten();
-    save_credentials(settings, creds)?;
+    let previous = store::credential_backup()?;
+    save_credentials(settings, creds, key)?;
     config.sync = settings.clone();
     if let Err(e) = config.save(&path) {
-        if let Some(old) = previous {
-            save_credentials(&before.sync, &old)?;
-        } else {
-            store::clear_credentials()?;
-        }
+        store::restore_credentials(previous)?;
         return Err(SyncError::new(format!("保存同步设置失败：{e}")));
     }
     Ok(())
@@ -327,7 +345,7 @@ pub fn sync_now(config_path: &Path, db_path: &Path, now: i64) -> Result<SyncOutc
     }
 
     let profile = cfg.sync.profile.clone();
-    let creds = match load_credentials(&cfg.sync) {
+    let (creds, key) = match load_credentials(&cfg.sync) {
         Ok(Some(c)) => c,
         Ok(None) => {
             let msg = "尚未保存同步凭据，请先在设置里填写并保存";
@@ -347,16 +365,18 @@ pub fn sync_now(config_path: &Path, db_path: &Path, now: i64) -> Result<SyncOutc
         let last = prev_last_success(&state_path, &profile);
         save_status(&now_status("syncing", "正在合并多端记录…", last, now))?;
         let remote = crate::providers::create_store(&cfg.sync, &creds)?;
-        let outcome = sync_with_store(
+        let protected = ProtectedStore::new(remote.as_ref(), cfg.sync.end_to_end, key.as_ref())?;
+        let outcome = sync_with_store_checked(
             config_path,
             db_path,
             &state_path,
             &status_path,
-            remote.as_ref(),
+            &protected,
             now,
+            &cfg.sync,
         );
         if let Some(updated) = remote.updated_credentials() {
-            save_credentials(&cfg.sync, &updated)?;
+            save_credentials(&cfg.sync, &updated, key.as_ref())?;
         }
         outcome
     })();
@@ -386,6 +406,10 @@ fn apply_merged_with_snapshot(
         &dir,
         now * 1000,
         "云端同步合并前自动快照",
+        cfg.sync.end_to_end
+            || db
+                .is_encrypted()
+                .map_err(|e| SyncError::new(e.to_string()))?,
     )?;
     let report = apply_snapshot_guarded(
         db.conn(),
@@ -416,6 +440,7 @@ fn apply_merged_with_snapshot(
     Ok(report)
 }
 
+#[cfg(test)]
 fn sync_with_store<R: RemoteStore + ?Sized>(
     config_path: &Path,
     db_path: &Path,
@@ -424,8 +449,33 @@ fn sync_with_store<R: RemoteStore + ?Sized>(
     store: &R,
     now: i64,
 ) -> Result<SyncOutcome> {
+    let sync = read_config(config_path)?.sync;
+    let store = ProtectedStore::new(store, sync.end_to_end, None)?;
+    sync_with_store_checked(
+        config_path,
+        db_path,
+        state_path,
+        status_path,
+        &store,
+        now,
+        &sync,
+    )
+}
+
+fn sync_with_store_checked<R: RemoteStore + ?Sized>(
+    config_path: &Path,
+    db_path: &Path,
+    state_path: &Path,
+    status_path: &Path,
+    store: &ProtectedStore<'_, R>,
+    now: i64,
+    expected: &SyncSettings,
+) -> Result<SyncOutcome> {
     // 每次同步都从磁盘重新读取配置：云端可能刚合并改写了 config.toml，或用户在设置里改过。
     let mut cfg = read_config(config_path)?;
+    if &cfg.sync != expected || !cfg.sync.enabled {
+        return Err(SyncError::new("同步设置已变化，已停止本次同步"));
+    }
     let profile_id = cfg.sync.profile.clone();
     if profile_id.is_empty() {
         return Err(SyncError::new("同步配置尚未完成，请重新保存同步设置"));
@@ -452,7 +502,11 @@ fn sync_with_store<R: RemoteStore + ?Sized>(
         profile.baseline = local;
         changes
     };
-    state.save(state_path)?;
+    let protected = cfg.sync.end_to_end
+        || db
+            .is_encrypted()
+            .map_err(|e| SyncError::new(e.to_string()))?;
+    state.save(state_path, protected)?;
 
     let actor = state.profiles[&profile_id].actor.clone();
     let profile = &state.profiles[&profile_id];
@@ -463,7 +517,7 @@ fn sync_with_store<R: RemoteStore + ?Sized>(
     let (merged, uploaded) = match cfg.sync.provider {
         SyncProvider::WebDav => UpstreamWebDavExchange::new(store).sync(
             &profile.document,
-            profile.upstream_established,
+            profile.upstream_established && profile.encrypted == cfg.sync.end_to_end,
             now * 1000,
         )?,
         provider => {
@@ -477,7 +531,9 @@ fn sync_with_store<R: RemoteStore + ?Sized>(
                 sequence = sequence.max(own.sequence);
             }
             let fingerprint = json_sha256(&merged.to_json());
-            let publish = fingerprint != published || !slots.contains_key(&actor);
+            let publish = profile.encrypted != cfg.sync.end_to_end
+                || fingerprint != published
+                || !slots.contains_key(&actor);
             if publish {
                 sequence += 1;
                 ex.publish(&SyncSlot {
@@ -517,8 +573,9 @@ fn sync_with_store<R: RemoteStore + ?Sized>(
         .values
         .extend(crate::snapshot::capture_achievements(db.conn())?);
     profile.upstream_established = cfg.sync.provider == SyncProvider::WebDav;
+    profile.encrypted = cfg.sync.end_to_end;
     profile.last_success = Some(now);
-    state.save(state_path)?;
+    state.save(state_path, protected)?;
     let message = format!("同步完成 · 合并 {merged_visible} 条记录（本地改动 {changes} 条）");
     let status = SyncStatus::ok(message, now, now);
     store::write_status_at(status_path, &status)?;
@@ -690,6 +747,144 @@ mod tests {
     /// 2026-01-01 09:00 +08:00
     const T1: i64 = 1_767_232_800 + 3600;
     const T2: i64 = T1 + 1800;
+
+    #[test]
+    fn encrypted_profiles_roundtrip_for_all_provider_modes_and_fail_closed() {
+        for provider in SyncProvider::ALL {
+            let (ca, db_a, state_a) = temp_paths("encrypted-a");
+            let (cb, db_b, state_b) = temp_paths("encrypted-b");
+            let remote = MemoryStore::default();
+            let key = SyncKey::generate().unwrap();
+            let second = SyncKey::parse(&key.recovery_code()).unwrap();
+            let wrong = SyncKey::generate().unwrap();
+            seed_db(&db_a, "private-app.exe", T1, T2);
+            seed_db(&db_b, "second.exe", T1 + 7200, T1 + 9000);
+            Db::set_encrypted(&db_a, true).unwrap();
+            let mut cfg = cfg_with_sync("p", provider, true);
+            cfg.sync.end_to_end = true;
+            cfg.save(&ca).unwrap();
+            cfg.save(&cb).unwrap();
+            let run = |conf: &Path, db: &Path, state: &Path, key: &SyncKey, now| {
+                let store = ProtectedStore::new(&remote, true, Some(key)).unwrap();
+                sync_with_store_checked(
+                    conf,
+                    db,
+                    state,
+                    &state.with_file_name("status.json"),
+                    &store,
+                    now,
+                    &cfg.sync,
+                )
+            };
+            assert!(ProtectedStore::new(&remote, true, None).is_err());
+            assert!(ProtectedStore::new(&remote, false, Some(&key)).is_err());
+            assert!(run(&ca, &db_a, &state_a, &key, T2 + 10).unwrap().uploaded);
+            let saved = remote.files.borrow().clone();
+            let mut legacy = cfg.clone();
+            legacy.sync.end_to_end = false;
+            let unprotected = ProtectedStore::new(&remote, false, None).unwrap();
+            let err = preview_with_store(
+                &legacy,
+                &legacy.sync,
+                "user",
+                &db_b,
+                &state_b,
+                &unprotected,
+                T2 + 15,
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("此目录已有加密同步文件"));
+            assert_eq!(
+                saved.len(),
+                if provider == SyncProvider::WebDav {
+                    2
+                } else {
+                    1
+                }
+            );
+            for (name, (bytes, _)) in &saved {
+                assert!(name.ends_with(".json.enc"));
+                assert!(!bytes.windows(11).any(|w| w == b"private-app"));
+                assert!(serde_json::from_slice::<Value>(bytes).is_err());
+            }
+            let bad = ProtectedStore::new(&remote, true, Some(&wrong)).unwrap();
+            assert!(
+                preview_with_store(&cfg, &cfg.sync, "user", &db_b, &state_b, &bad, T2 + 20)
+                    .is_err()
+            );
+            assert!(!state_b.exists());
+            assert!(run(&cb, &db_b, &state_b, &wrong, T2 + 20).is_err());
+            assert_eq!(*remote.files.borrow(), saved);
+            assert_eq!(Db::open_readonly(&db_b).unwrap().apps().unwrap().len(), 1);
+            assert!(
+                run(&cb, &db_b, &state_b, &second, T2 + 30)
+                    .unwrap()
+                    .uploaded
+            );
+            run(&ca, &db_a, &state_a, &key, T2 + 40).unwrap();
+            assert!(!run(&ca, &db_a, &state_a, &key, T2 + 50).unwrap().uploaded);
+            for (db, other, state) in [
+                (&db_b, "private-app.exe", &state_b),
+                (&db_a, "second.exe", &state_a),
+            ] {
+                assert!(
+                    Db::open_readonly(db)
+                        .unwrap()
+                        .apps()
+                        .unwrap()
+                        .iter()
+                        .any(|a| a.exe_name == other)
+                );
+                assert!(store::read_local(state).unwrap().1);
+                for meta in snapshots::list(&state.with_file_name("snapshots")).unwrap() {
+                    let path = state
+                        .with_file_name("snapshots")
+                        .join(format!("{}.json", meta.id));
+                    assert!(store::read_local(&path).unwrap().1);
+                }
+            }
+            // 服务端文件损坏时不合并、不写回、不降级。
+            for (bytes, _) in remote.files.borrow_mut().values_mut() {
+                *bytes.last_mut().unwrap() ^= 1;
+            }
+            let revision = *remote.seq.borrow();
+            assert!(run(&ca, &db_a, &state_a, &key, T2 + 60).is_err());
+            assert_eq!(*remote.seq.borrow(), revision);
+            for path in [ca, cb] {
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn opt_in_keeps_legacy_files_separate_and_starts_a_new_encrypted_journal() {
+        for provider in [SyncProvider::WebDav, SyncProvider::WebDavCompat] {
+            let (config, db, state) = temp_paths("upgrade");
+            let mut cfg = cfg_with_sync("legacy", provider, true);
+            cfg.save(&config).unwrap();
+            seed_db(&db, "old.exe", T1, T2);
+            let remote = MemoryStore::default();
+            let status = state.with_file_name("status.json");
+            sync_with_store(&config, &db, &state, &status, &remote, T2 + 10).unwrap();
+            let legacy = remote.files.borrow().clone();
+            let key = SyncKey::generate().unwrap();
+            let store = ProtectedStore::new(&remote, true, Some(&key)).unwrap();
+            cfg.sync.end_to_end = true;
+            cfg.save(&config).unwrap();
+            preview_with_store(&cfg, &cfg.sync, "user", &db, &state, &store, T2 + 15).unwrap();
+            assert!(
+                sync_with_store_checked(&config, &db, &state, &status, &store, T2 + 20, &cfg.sync)
+                    .unwrap()
+                    .uploaded
+            );
+            for (name, old) in &legacy {
+                assert_eq!(&remote.files.borrow()[name], old);
+            }
+            assert_eq!(remote.files.borrow().len(), legacy.len() * 2);
+            assert!(StateFile::load(&state).unwrap().profiles["legacy"].encrypted);
+            std::fs::remove_dir_all(config.parent().unwrap()).unwrap();
+        }
+    }
 
     #[test]
     fn two_devices_sync_days_through_compat_slots() {
@@ -1006,7 +1201,8 @@ mod tests {
             )
             .unwrap();
         let dir = state_path.with_file_name("snapshots");
-        let meta = snapshots::capture(db.conn(), &cfg_path, &dir, 1_000_000, "自动快照").unwrap();
+        let meta =
+            snapshots::capture(db.conn(), &cfg_path, &dir, 1_000_000, "自动快照", true).unwrap();
         // 模拟云端合并改写了本机
         cfg.appearance.theme = echo_core::config::ThemeMode::Dark;
         cfg.save(&cfg_path).unwrap();

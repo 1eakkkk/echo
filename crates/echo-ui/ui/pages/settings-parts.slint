@@ -191,6 +191,7 @@ export component ThemeChoice {
 
 /// 设置页里的单行输入框：外观与搜索框一致，支持密码遮挡。
 export component SettingsTextField {
+    callback edited();
     in property <string> placeholder;
     in-out property <string> text;
     in property <bool> password;
@@ -211,35 +212,35 @@ export component SettingsTextField {
         animate border-color { duration: Theme.dur-micro; easing: Theme.ease; }
     }
 
-    HorizontalLayout {
-        padding-left: Theme.space-12;
-        padding-right: Theme.space-12;
-        spacing: Theme.space-8;
-        cross-axis-alignment: center;
-
-        Rectangle {
-            horizontal-stretch: 1;
-            clip: true;
-            input := TextInput {
-                width: 100%;
-                height: 100%;
-                single-line: true;
-                vertical-alignment: center;
-                font-size: Theme.body.size;
-                color: Theme.text;
-                selection-background-color: Theme.accent-soft;
-                selection-foreground-color: Theme.text;
-                input-type: root.password ? InputType.password : InputType.text;
-                enabled: root.enabled;
-                text <=> root.text;
-                accessible-label: root.field-name != "" ? root.field-name : root.placeholder;
-            }
-            if input.text == "": Label {
-                width: 100%;
-                text: root.placeholder;
-                color: Theme.text-3;
-                overflow: elide;
-            }
+    Rectangle {
+        x: Theme.space-12;
+        width: root.width - 2 * Theme.space-12;
+        height: root.height;
+        clip: true;
+        input := TextInput {
+            width: 100%;
+            height: 100%;
+            single-line: true;
+            vertical-alignment: center;
+            font-size: Theme.body.size;
+            color: root.password && !self.has-focus ? Theme.transparent : Theme.text;
+            selection-background-color: Theme.accent-soft;
+            selection-foreground-color: Theme.text;
+            input-type: root.password ? InputType.password : InputType.text;
+            enabled: root.enabled;
+            text <=> root.text;
+            edited => { root.edited(); }
+            accessible-label: root.field-name != "" ? root.field-name : root.placeholder;
+        }
+        if input.text == "": Label {
+            width: 100%;
+            text: root.placeholder;
+            color: Theme.text-3;
+            overflow: elide;
+        }
+        if root.password && input.text != "" && !input.has-focus: Label {
+            text: "••••••••••••";
+            accessible-role: none;
         }
     }
 }
