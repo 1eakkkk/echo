@@ -1,9 +1,11 @@
-// 屏幕使用页的二级视图：单个应用详情（总时长、占比、首次见到、最长连续专注、每日柱、24 小时分布）。
+// 屏幕使用页的二级视图：单个应用详情（基础时长属性、键鼠输入、按键热力图、每日柱、24 小时分布）。
 
 import { Theme, Layout } from "../theme.slint";
-import { Label, Button, ButtonKind, Card } from "../components.slint";
+import { Label, Button, ButtonKind, Card, Dropdown, Divider, VDivider, Icon, Icons } from "../components.slint";
 import { ScreenSimpleBars } from "../components/screen-charts.slint";
 import { ScreenAppIcon } from "../components/screen-calendar.slint";
+import { KeyboardHeatmap, KeyboardHeatLegend } from "../components/keyboard-heatmap.slint";
+import { MouseStat } from "../components/keyboard-charts.slint";
 import { DisplayEditor } from "screen-display.slint";
 import { ScreenData } from "screen-data.slint";
 
@@ -34,6 +36,7 @@ component DetailStat inherits Card {
 
 export component ScreenAppDetail {
     in property <float> grow: 1;
+    in property <bool> scrolling;
 
     property <color> app-color: Theme.data-color(ScreenData.detail.app.app-id);
 
@@ -54,7 +57,7 @@ export component ScreenAppDetail {
                 alignment: center;
                 ScreenAppIcon { app: ScreenData.detail.app; size: 32px; }
             }
-            VerticalLayout {
+            if ScreenData.detail-app-options.length <= 1: VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
                 preferred-width: 0px;
@@ -63,6 +66,21 @@ export component ScreenAppDetail {
                     style: Theme.heading;
                     font-weight: Theme.weight-semibold;
                     overflow: elide;
+                }
+            }
+            if ScreenData.detail-app-options.length > 1: HorizontalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Dropdown {
+                        accessible-label: "切换应用";
+                        items: ScreenData.detail-app-options;
+                        current-index <=> ScreenData.detail-app-index;
+                        selected-text: ScreenData.detail.app.name;
+                        width: Layout.compact ? 200px : 260px;
+                        selected(i) => { ScreenData.select-detail-app(i); }
+                    }
                 }
             }
             if !ScreenData.editing: Button {
@@ -97,6 +115,166 @@ export component ScreenAppDetail {
                 label: "最长连续专注";
                 value: ScreenData.detail.longest;
                 sub: ScreenData.detail.longest-sub;
+            }
+        }
+
+        if !ScreenData.detail.loading && ScreenData.detail.has-input: Card {
+            title: "键鼠输入";
+            flat: true;
+            spacing: Theme.space-16;
+
+            if !Layout.compact: HorizontalLayout {
+                spacing: Theme.space-20;
+
+                MouseStat {
+                    icon: Icons.keyboard;
+                    label: "按键";
+                    value: ScreenData.detail.keys-count;
+                    unit: "次";
+                    line: ScreenData.detail.keys-line;
+                    grow: root.grow;
+                }
+                VDivider { }
+                MouseStat {
+                    icon: Icons.mouse-pointer-click;
+                    label: "点击";
+                    value: ScreenData.detail.clicks;
+                    unit: "次";
+                    detail: ScreenData.detail.clicks-detail;
+                    line: ScreenData.detail.clicks-line;
+                    grow: root.grow;
+                }
+                VDivider { }
+                MouseStat {
+                    icon: Icons.mouse;
+                    label: "滚轮";
+                    value: ScreenData.detail.scroll;
+                    unit: "格";
+                    line: ScreenData.detail.scroll-line;
+                    grow: root.grow;
+                }
+                VDivider { }
+                MouseStat {
+                    icon: Icons.route;
+                    label: "移动距离";
+                    value: ScreenData.detail.distance;
+                    decimals: ScreenData.detail.distance-decimals;
+                    unit: ScreenData.detail.distance-unit;
+                    line: ScreenData.detail.distance-line;
+                    grow: root.grow;
+                }
+            }
+
+            if Layout.compact: VerticalLayout {
+                spacing: Theme.space-16;
+
+                HorizontalLayout {
+                    spacing: Theme.space-20;
+                    MouseStat {
+                        icon: Icons.keyboard;
+                        label: "按键";
+                        value: ScreenData.detail.keys-count;
+                        unit: "次";
+                        line: ScreenData.detail.keys-line;
+                        grow: root.grow;
+                    }
+                    VDivider { }
+                    MouseStat {
+                        icon: Icons.mouse-pointer-click;
+                        label: "点击";
+                        value: ScreenData.detail.clicks;
+                        unit: "次";
+                        detail: ScreenData.detail.clicks-detail;
+                        line: ScreenData.detail.clicks-line;
+                        grow: root.grow;
+                    }
+                }
+                Divider { }
+                HorizontalLayout {
+                    spacing: Theme.space-20;
+                    MouseStat {
+                        icon: Icons.mouse;
+                        label: "滚轮";
+                        value: ScreenData.detail.scroll;
+                        unit: "格";
+                        line: ScreenData.detail.scroll-line;
+                        grow: root.grow;
+                    }
+                    VDivider { }
+                    MouseStat {
+                        icon: Icons.route;
+                        label: "移动距离";
+                        value: ScreenData.detail.distance;
+                        decimals: ScreenData.detail.distance-decimals;
+                        unit: ScreenData.detail.distance-unit;
+                        line: ScreenData.detail.distance-line;
+                        grow: root.grow;
+                    }
+                }
+            }
+        }
+
+        if !ScreenData.detail.loading && (ScreenData.detail.has-key-heatmap || ScreenData.detail.key-heatmap-note != ""): Card {
+            flat: true;
+            spacing: Theme.space-16;
+
+            HorizontalLayout {
+                spacing: Theme.space-8;
+                Label {
+                    text: "按键热力图";
+                    style: Theme.heading;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if ScreenData.detail.has-key-heatmap: KeyboardHeatLegend { }
+            }
+
+            if ScreenData.detail.has-key-heatmap: VerticalLayout {
+                spacing: Theme.space-16;
+
+                heatmap := KeyboardHeatmap {
+                    clip: true;
+                    cache-rendering-hint: root.grow >= 1 && self.width <= 4096phx;
+                    scrolling: root.scrolling;
+                    keys: ScreenData.detail.key-heatmap;
+                    width-full: ScreenData.detail.board-width;
+                    width-compact: ScreenData.detail.board-width-compact;
+                    height-u: ScreenData.detail.board-height;
+                    collapsible-numpad: ScreenData.detail.collapsible-numpad;
+                    available-width: Layout.content-width;
+                    grow: root.grow;
+                }
+
+                HorizontalLayout {
+                    spacing: Theme.space-8;
+                    Icon {
+                        source: Icons.eye;
+                        size: Theme.icon-size-sm;
+                        color: Theme.text-2;
+                        y: (parent.height - self.height) / 2;
+                    }
+                    Label {
+                        text: "只统计次数，不记录你输入的内容"
+                            + (heatmap.show-numpad ? "" : " · 窗口较窄，已折叠小键盘")
+                            + (ScreenData.detail.unmapped-note == "" ? "" : " · " + ScreenData.detail.unmapped-note);
+                        style: Theme.caption;
+                        color: Theme.text-2;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    Label {
+                        text: ScreenData.detail.top-key;
+                        style: Theme.caption;
+                        color: Theme.text-2;
+                    }
+                }
+            }
+
+            if !ScreenData.detail.has-key-heatmap && ScreenData.detail.key-heatmap-note != "": Label {
+                text: ScreenData.detail.key-heatmap-note;
+                style: Theme.caption;
+                color: Theme.text-2;
+                wrap: word-wrap;
             }
         }
 

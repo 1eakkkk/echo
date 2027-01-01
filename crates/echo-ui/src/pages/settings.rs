@@ -703,7 +703,7 @@ fn refresh_after_changes(ui: &AppWindow) {
 
 fn import_message(s: &ImportSummary, warning: Option<&str>) -> String {
     let mut message = format!(
-        "已导入 · 新增 {}，合并 {}，跳过 {}\n应用新增 {}、匹配 {}，屏幕 {}，在场与离开 {}，键鼠 {}，按键小时 {}，快捷键 {}，手柄分钟 {}，手柄按键小时 {}，系统事件 {}，成就 {}，仪式 {}，通知 {}\n备份：{}",
+        "已导入 · 新增 {}，合并 {}，跳过 {}\n应用新增 {}、匹配 {}，屏幕 {}，在场与离开 {}，键鼠 {}，按键小时 {}，应用按键日 {}，快捷键 {}，手柄分钟 {}，手柄按键小时 {}，系统事件 {}，成就 {}，仪式 {}，通知 {}\n备份：{}",
         s.added,
         s.merged,
         s.skipped,
@@ -713,6 +713,7 @@ fn import_message(s: &ImportSummary, warning: Option<&str>) -> String {
         s.presence_spans,
         s.input_minutes,
         s.key_hours,
+        s.app_key_days,
         s.shortcuts,
         s.gamepad_minutes,
         s.gamepad_button_hours,
@@ -889,6 +890,7 @@ mod tests {
             merged: 2,
             skipped: 6,
             presence_spans: 1,
+            app_key_days: 5,
             gamepad_minutes: 3,
             gamepad_button_hours: 4,
             sys_events: 1,
@@ -901,6 +903,7 @@ mod tests {
         for detail in [
             "新增 4，合并 2，跳过 6",
             "在场与离开 1",
+            "应用按键日 5",
             "手柄分钟 3，手柄按键小时 4",
             "系统事件 1",
             "成就 1",

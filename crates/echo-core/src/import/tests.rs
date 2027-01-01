@@ -188,6 +188,45 @@ fn gamepad_export_roundtrips_without_double_counting() {
 }
 
 #[test]
+fn app_key_day_export_roundtrips_without_double_counting() {
+    let mut source = seed_source();
+    let game = r"C:\Apps\game.exe";
+    let app_id = source.find_app(game).unwrap().unwrap();
+    write(
+        &mut source,
+        FlushBatch {
+            app_key_days: vec![
+                AppKeyDayCount {
+                    day: "2026-12-11".into(),
+                    app_id,
+                    vk: 0x57,
+                    count: 42,
+                },
+                AppKeyDayCount {
+                    day: "2026-12-11".into(),
+                    app_id,
+                    vk: 0x20,
+                    count: 15,
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    let value = export_json_value(source.conn(), 42).unwrap();
+    let target = Db::open_in_memory().unwrap();
+    let first = import_json(target.conn(), &value).unwrap();
+    assert_eq!(first.app_key_days, 2);
+    let second = import_json(target.conn(), &value).unwrap();
+    assert_eq!(second.app_key_days, 0);
+    let mapped = target.find_app(game).unwrap().unwrap();
+    let day = time::macros::date!(2026 - 12 - 11);
+    assert_eq!(
+        crate::stats::app_key_counts(target.conn(), &[mapped], day, day).unwrap(),
+        vec![(0x57, 42), (0x20, 15)]
+    );
+}
+
+#[test]
 fn merges_export_into_existing_db_and_is_idempotent() {
     let source = seed_source();
     let value = export_json_value(source.conn(), 42).unwrap();

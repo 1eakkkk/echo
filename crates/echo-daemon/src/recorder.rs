@@ -37,6 +37,7 @@ impl Recorder {
         pending.presence.reserve(16);
         pending.input.reserve(128);
         pending.key_hours.reserve(256);
+        pending.app_key_days.reserve(128);
         pending.shortcuts.reserve(32);
         pending.gamepad_input.reserve(64);
         pending.gamepad_button_hours.reserve(64);
@@ -281,6 +282,7 @@ impl Recorder {
             + p.presence.len()
             + p.input.len()
             + p.key_hours.len()
+            + p.app_key_days.len()
             + p.shortcuts.len()
             + p.gamepad_input.len()
             + p.gamepad_button_hours.len()
@@ -382,6 +384,7 @@ impl Recorder {
             .map(|f| f.app_id)
             .chain(self.tentative.iter().map(|f| f.app_id))
             .chain(p.input.iter().map(|m| m.app_id))
+            .chain(p.app_key_days.iter().map(|k| k.app_id))
             .chain(p.gamepad_input.iter().map(|m| m.app_id))
             .chain(self.counts.app_ids().into_iter().flatten())
             .chain(self.focus.map(|f| f.0))
@@ -406,6 +409,10 @@ impl Recorder {
                     .iter_mut()
                     .filter(|m| m.app_id == old)
                     .for_each(|m| m.app_id = n);
+                p.app_key_days
+                    .iter_mut()
+                    .filter(|k| k.app_id == old)
+                    .for_each(|k| k.app_id = n);
                 p.gamepad_input
                     .iter_mut()
                     .filter(|m| m.app_id == old)
@@ -415,6 +422,7 @@ impl Recorder {
                 self.tentative.retain(|f| f.app_id != old);
                 p.focus.retain(|f| f.app_id != old);
                 p.input.retain(|m| m.app_id != old);
+                p.app_key_days.retain(|k| k.app_id != old);
                 p.gamepad_input.retain(|m| m.app_id != old);
             }
         }
@@ -439,6 +447,7 @@ impl Recorder {
             focus: p.focus.clone(),
             input: p.input.clone(),
             key_hours: p.key_hours.clone(),
+            app_key_days: p.app_key_days.clone(),
             shortcuts: p.shortcuts.clone(),
             gamepad_input: p.gamepad_input.clone(),
             gamepad_button_hours: p.gamepad_button_hours.clone(),

@@ -43,6 +43,18 @@ impl DisplayRules {
         self.members.get(&id).copied().unwrap_or(id)
     }
 
+    /// 返回展示组里的全部原始应用 ID（包含主应用本身）。
+    pub fn group_members(&self, primary: AppId) -> Vec<AppId> {
+        let mut ids = vec![primary];
+        for (&member, &p) in &self.members {
+            if p == primary && member != primary {
+                ids.push(member);
+            }
+        }
+        ids.sort_unstable();
+        ids
+    }
+
     pub fn alias(&self, id: AppId) -> Option<&str> {
         self.aliases.get(&id).map(String::as_str)
     }

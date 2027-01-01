@@ -151,9 +151,12 @@ fn input_buckets_by_minute_app_hour_and_day() {
     let d = r.live_delta(t0 + 63);
     assert_eq!(d.input.len(), 2);
     assert_eq!(d.key_hours.iter().map(|k| k.count).sum::<i64>(), 3);
+    assert_eq!(d.app_key_days.iter().map(|k| k.count).sum::<i64>(), 3);
+    assert!(d.app_key_days.iter().all(|k| k.app_id == 1));
     assert_eq!(d.shortcuts.len(), 1);
     assert_eq!(d.shortcuts[0].combo, "Ctrl+C");
     assert!(r.pending().key_hours.is_empty());
+    assert!(r.pending().app_key_days.is_empty());
 
     r.prepare_flush(t0 + 63, t0 + 63);
     let p = r.pending();
@@ -174,6 +177,12 @@ fn input_buckets_by_minute_app_hour_and_day() {
     assert_eq!(p.input[1].counts.mouse_mm, 1);
     let hour = echo_core::daytime::local_hour_floor(t0, &TZ);
     assert!(p.key_hours.iter().all(|k| k.hour_ts == hour));
+    assert_eq!(p.app_key_days.iter().map(|k| k.count).sum::<i64>(), 3);
+    assert!(
+        p.app_key_days
+            .iter()
+            .all(|k| k.app_id == 1 && k.day.len() == 10)
+    );
     assert_eq!(p.shortcuts[0].count, 1);
     assert_eq!(p.shortcuts[0].day.len(), 10);
 }
@@ -201,7 +210,12 @@ fn reset_data_drops_everything_and_forgets_app() {
     assert_eq!(r.current_app(), None);
     assert!(r.app_ids().is_empty());
     let d = r.live_delta(t0 + 50);
-    assert!(d.focus.is_empty() && d.input.is_empty() && d.key_hours.is_empty());
+    assert!(
+        d.focus.is_empty()
+            && d.input.is_empty()
+            && d.key_hours.is_empty()
+            && d.app_key_days.is_empty()
+    );
     // 活跃区间从重置时刻重新开始
     r.set_foreground(Some(1), t0 + 45);
     r.prepare_flush(t0 + 60, t0 + 60);
@@ -218,8 +232,10 @@ fn remap_app_rewrites_or_drops_ids() {
     let t0 = 1_765_500_000;
     r.set_foreground(Some(3), t0);
     r.add_click(Button::Left, t0 + 1);
+    r.add_key(0x41, 0, t0 + 2, &TZ);
     r.set_foreground(Some(4), t0 + 10);
     r.add_click(Button::Left, t0 + 11);
+    r.add_key(0x42, 0, t0 + 12, &TZ);
     assert_eq!(r.app_ids(), vec![3, 4]);
     r.remap_app(4, Some(9));
     r.remap_app(3, None);
@@ -229,6 +245,9 @@ fn remap_app_rewrites_or_drops_ids() {
     assert_eq!(r.pending().focus, vec![focus(9, t0 + 10, t0 + 20)]);
     assert!(r.pending().input.iter().all(|m| m.app_id == 9));
     assert_eq!(r.pending().input.len(), 1);
+    assert_eq!(r.pending().app_key_days.len(), 1);
+    assert_eq!(r.pending().app_key_days[0].app_id, 9);
+    assert_eq!(r.pending().app_key_days[0].vk, 0x42);
 }
 
 #[test]

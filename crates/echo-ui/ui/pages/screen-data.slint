@@ -5,6 +5,7 @@ import { TimelineSegment } from "../components/timeline.slint";
 import { ScreenTick, ScreenSimpleBar, ScreenBar, ScreenLegendItem } from "../components/screen-charts.slint";
 import { ScreenHeatCell, ScreenAppRow } from "../components/screen-calendar.slint";
 import { ScreenTreemapBlock } from "../components/screen-treemap.slint";
+import { KeyboardKey } from "../components/keyboard-heatmap.slint";
 
 export { ScreenTick, ScreenSimpleBar, ScreenBar, ScreenLegendItem, ScreenHeatCell, ScreenAppRow }
 export { ScreenTreemapBlock }
@@ -27,6 +28,27 @@ export struct ScreenDetail {
     daily-title: string,
     daily: [ScreenSimpleBar],
     hourly: [ScreenSimpleBar],
+    has-input: bool,
+    keys-count: float,
+    keys-line: string,
+    clicks: float,
+    clicks-detail: string,
+    clicks-line: string,
+    scroll: float,
+    scroll-line: string,
+    distance: float,
+    distance-decimals: int,
+    distance-unit: string,
+    distance-line: string,
+    has-key-heatmap: bool,
+    key-heatmap-note: string,
+    board-width: float,
+    board-width-compact: float,
+    board-height: float,
+    collapsible-numpad: bool,
+    key-heatmap: [KeyboardKey],
+    top-key: string,
+    unmapped-note: string,
 }
 
 export struct DisplayChoice {
@@ -100,6 +122,8 @@ export global ScreenData {
     in-out property <bool> show-all;
     in-out property <bool> detail-open;
     in-out property <ScreenDetail> detail;
+    in-out property <[string]> detail-app-options;
+    in-out property <int> detail-app-index: -1;
 
     callback select-mode(index: int);
     callback prev();
@@ -108,6 +132,7 @@ export global ScreenData {
     /// 月视图点了第几格（跳到那天的日视图）
     callback open-day(index: int);
     callback open-app(app-id: int);
+    callback select-detail-app(index: int);
     callback close-app();
     callback toggle-all();
     /// 0 = 周报，1 = 月报，2 = 年度回响（进入报告页）

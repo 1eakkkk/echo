@@ -28,12 +28,14 @@ use std::sync::mpsc;
 
 use echo_core::daytime;
 use echo_core::model::AppId;
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+};
 use time::Date;
 
 use self::period::{Mode, Period};
 use crate::app::AppCtx;
-use crate::{AppWindow, Page, ScreenAppRow, ScreenData, ScreenDetail, ScreenTreemapBlock};
+use crate::{AppWindow, Page, Router, ScreenAppRow, ScreenData, ScreenDetail, ScreenTreemapBlock};
 
 mod convert;
 
@@ -54,8 +56,10 @@ struct ScreenState {
     show_all: Cell<bool>,
     /// 保留上次查询结果，用于增量更新图表、展开应用表和查日历对应的日期。
     view: RefCell<view::ScreenView>,
+    detail_view: RefCell<Option<(detail::DetailView, bool)>>,
     apps: Rc<VecModel<ScreenAppRow>>,
     treemap: Rc<VecModel<ScreenTreemapBlock>>,
+    detail_app_options: Rc<VecModel<SharedString>>,
     icons: RefCell<HashMap<AppId, Image>>,
     /// 时长拼图区域的像素大小（由界面布局回报）
     treemap_size: Cell<(f32, f32)>,
@@ -80,8 +84,10 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         detail: Cell::new(None),
         show_all: Cell::new(false),
         view: RefCell::default(),
+        detail_view: RefCell::default(),
         apps: Rc::default(),
         treemap: Rc::default(),
+        detail_app_options: Rc::default(),
         icons: RefCell::new(HashMap::new()),
         treemap_size: Cell::new((0.0, 0.0)),
     });
@@ -91,6 +97,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
     let d = ui.global::<ScreenData>();
     d.set_apps(ModelRc::from(state.apps.clone()));
     d.set_treemap(ModelRc::from(state.treemap.clone()));
+    d.set_detail_app_options(ModelRc::from(state.detail_app_options.clone()));
     let w = Rc::downgrade(&state);
     let with = move |f: &dyn Fn(&Rc<ScreenState>)| {
         if let Some(s) = w.upgrade() {
@@ -126,6 +133,7 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
         }
     });
     on!(on_open_app, |s, id| s.open_app(AppId::from(id)));
+    on!(on_select_detail_app, |s, i| s.select_detail_app(i));
     on!(on_treemap_resized, |s, w, h| s.resize_treemap(w, h));
     on!(on_edit_display, |s| s.edit_display());
     on!(on_cancel_display, |s| s.cancel_display());
@@ -239,6 +247,7 @@ impl ScreenState {
             seq,
             period: self.period.get(),
             detail: self.detail.get(),
+            layout: self.ctx.config().appearance.keyboard_layout,
             day_start: self.ctx.config().day_start(),
             tz: self.ctx.config().record.time_zone(),
             pipe_name: self.ctx.pipe.name().to_string(),
@@ -264,6 +273,7 @@ impl ScreenState {
             .map(|r| r.name.clone())
             .unwrap_or_default();
         self.detail.set(Some(id));
+        self.detail_view.replace(None);
         let d = ui.global::<ScreenData>();
         d.set_detail(ScreenDetail {
             app: self.app_row(&view::AppRow {
@@ -275,12 +285,39 @@ impl ScreenState {
             ..Default::default()
         });
         d.set_detail_open(true);
+        self.sync_detail_switcher();
         self.refresh(false);
+    }
+
+    fn select_detail_app(&self, index: i32) {
+        let app_id = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.view.borrow().apps.get(i).map(|r| r.app_id));
+        if let Some(id) = app_id
+            && self.detail.get() != Some(id)
+        {
+            self.cancel_display();
+            self.open_app(id);
+        }
+    }
+
+    fn sync_detail_switcher(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let view = self.view.borrow();
+        let options: Vec<SharedString> = view.apps.iter().map(|r| r.name.as_str().into()).collect();
+        let index = self
+            .detail
+            .get()
+            .and_then(|id| view.apps.iter().position(|r| r.app_id == id))
+            .map_or(-1, |i| i as i32);
+        super::sync_model(&self.detail_app_options, options);
+        ui.global::<ScreenData>().set_detail_app_index(index);
     }
 
     fn close_app(&self) {
         self.cancel_display();
         self.detail.set(None);
+        self.detail_view.replace(None);
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<ScreenData>().set_detail_open(false);
         }
@@ -355,14 +392,40 @@ impl ScreenState {
         self.view.replace(out.view);
         self.sync_treemap();
         self.sync_rows();
+        self.sync_detail_switcher();
         if let Some(det) = &out.detail
             && self.detail.get() == Some(det.app_id)
         {
             let icon = self.icons.borrow().get(&det.app_id).cloned();
-            d.set_detail(convert::detail(det, icon));
+            let has_icon = icon.is_some();
+            let unchanged = self
+                .detail_view
+                .borrow()
+                .as_ref()
+                .is_some_and(|(prev, prev_icon)| prev == det && *prev_icon == has_icon);
+            if !unchanged {
+                d.set_detail(convert::detail(det, icon));
+                self.detail_view.replace(Some((det.clone(), has_icon)));
+            }
         }
         d.set_loading(false);
     }
+}
+
+/// 从主页「最常用应用」跳转到今天该应用的详情视图。
+pub(super) fn open_today_app(ui: &AppWindow, id: AppId) {
+    STATE.with(|slot| {
+        if let Some(s) = slot.borrow().as_ref() {
+            let t = today(&s.ctx);
+            s.cancel_display();
+            s.last_day.set(t);
+            s.period.set(Period::containing(Mode::Day, t));
+            s.show_all.set(false);
+            s.sync_header();
+            s.open_app(id);
+        }
+    });
+    ui.global::<Router>().invoke_go(Page::Screen);
 }
 
 /// 维护提交后断开缓存旧应用 ID 的查询线程，忽略已经投递到 UI 的旧结果。
@@ -383,6 +446,7 @@ pub(super) fn data_changed() {
         state.tx.borrow_mut().take();
         state.busy.set(false);
         state.icons.borrow_mut().clear();
+        state.detail_app_options.set_vec(Vec::new());
         state.close_app();
     });
 }

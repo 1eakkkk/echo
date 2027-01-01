@@ -61,6 +61,7 @@ export global HomeData {
     in-out property <string> achievement-text;
 
     callback start-daemon();
+    callback open-app(app-id: int);
     callback open-report();
     callback open-achievement();
 }
@@ -79,6 +80,7 @@ component TopAppsCard inherits Card {
     for app in HomeData.top-apps: AppRankRow {
         app: app;
         grow: root.grow;
+        clicked => { HomeData.open-app(app.app-id); }
     }
     Rectangle { vertical-stretch: 1; }
 }

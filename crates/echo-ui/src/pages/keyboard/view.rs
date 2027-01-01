@@ -67,7 +67,7 @@ pub struct KeyboardView {
 }
 
 /// 鼠标距离：< 1 km 用米（整数），否则公里（一位小数）。
-fn distance(mm: i64) -> (f32, i32, &'static str) {
+pub(crate) fn distance(mm: i64) -> (f32, i32, &'static str) {
     let m = mm.max(0) as f64 / 1000.0;
     if m < 1000.0 {
         (m.floor() as f32, 0, "m")
@@ -76,21 +76,27 @@ fn distance(mm: i64) -> (f32, i32, &'static str) {
     }
 }
 
-pub fn build(
-    period: Period,
-    layout_kind: KeyboardLayout,
-    today: Date,
-    first: Date,
-    last: Date,
-    s: &KeyboardSummary,
-) -> KeyboardView {
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HeatmapView {
+    pub board_width: f32,
+    pub board_width_compact: f32,
+    pub board_height: f32,
+    pub collapsible_numpad: bool,
+    pub keys: Vec<KeyView>,
+    pub top_key: String,
+    pub unmapped_note: String,
+    pub has_keys: bool,
+}
+
+/// 按给定键盘配列和 `(vk, count)` 计数生成热力图数据（键盘统计页与单应用详情共用）。
+pub(crate) fn build_heatmap(layout_kind: KeyboardLayout, key_counts: &[(u16, i64)]) -> HeatmapView {
     let spec = layout::spec(layout_kind);
-    let key_total: i64 = s.keys.iter().map(|k| k.count).sum();
+    let key_total: i64 = key_counts.iter().map(|&(_, c)| c).sum();
     let count_of = |vks: &[u16]| -> i64 {
-        s.keys
+        key_counts
             .iter()
-            .filter(|k| vks.contains(&k.vk))
-            .map(|k| k.count)
+            .filter(|&&(vk, _)| vks.contains(&vk))
+            .map(|&(_, c)| c)
             .sum()
     };
     let counts: Vec<i64> = spec.keys.iter().map(|k| count_of(k.vks)).collect();
@@ -154,6 +160,29 @@ pub fn build(
         String::new()
     };
 
+    HeatmapView {
+        board_width: spec.width,
+        board_width_compact: spec.width_without_numpad.unwrap_or(spec.width),
+        board_height: spec.height,
+        collapsible_numpad: spec.width_without_numpad.is_some(),
+        keys,
+        top_key,
+        unmapped_note,
+        has_keys: key_total > 0,
+    }
+}
+
+pub fn build(
+    period: Period,
+    layout_kind: KeyboardLayout,
+    today: Date,
+    first: Date,
+    last: Date,
+    s: &KeyboardSummary,
+) -> KeyboardView {
+    let key_counts: Vec<(u16, i64)> = s.keys.iter().map(|k| (k.vk, k.count)).collect();
+    let hm = build_heatmap(layout_kind, &key_counts);
+
     let top_shortcut = s.shortcuts.first().map_or(0, |x| x.1).max(1);
     let shortcut_total: i64 = s
         .shortcuts
@@ -208,20 +237,20 @@ pub fn build(
         has_data: s.imported.days > 0
             || s.shortcuts.iter().any(|(_, n)| *n > 0)
             || total_keys > 0
-            || key_total > 0
+            || hm.has_keys
             || m.clicks() > 0
             || m.scroll > 0
             || m.mouse_mm > 0,
         range_label: range_label(period, first, last),
         total_keys,
         keys_line: retime(convert::pick_keys(total_keys, today), period),
-        board_width: spec.width,
-        board_width_compact: spec.width_without_numpad.unwrap_or(spec.width),
-        board_height: spec.height,
-        collapsible_numpad: spec.width_without_numpad.is_some(),
-        keys,
-        top_key,
-        unmapped_note,
+        board_width: hm.board_width,
+        board_width_compact: hm.board_width_compact,
+        board_height: hm.board_height,
+        collapsible_numpad: hm.collapsible_numpad,
+        keys: hm.keys,
+        top_key: hm.top_key,
+        unmapped_note: hm.unmapped_note,
         shortcuts,
         hours,
         peak_hour,

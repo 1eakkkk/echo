@@ -91,6 +91,7 @@ pub struct ImportSummary {
     pub presence_spans: usize,
     pub input_minutes: usize,
     pub key_hours: usize,
+    pub app_key_days: usize,
     pub shortcuts: usize,
     pub gamepad_minutes: usize,
     pub gamepad_button_hours: usize,
@@ -128,6 +129,8 @@ struct Tables {
     presence_span: Vec<PresenceRow>,
     input_minute: Vec<InputRow>,
     key_hour: Vec<KeyHourRow>,
+    #[serde(default)]
+    app_key_day: Vec<AppKeyDayRow>,
     shortcut_day: Vec<ShortcutRow>,
     #[serde(default)]
     gamepad_minute: Vec<GamepadMinuteRow>,
@@ -211,6 +214,15 @@ struct InputRow {
 struct KeyHourRow {
     #[serde(rename = "hour_ts")]
     hour: i64,
+    vk: i64,
+    count: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppKeyDayRow {
+    day: String,
+    app_id: i64,
     vk: i64,
     count: i64,
 }
@@ -406,6 +418,15 @@ impl Export {
             "按键时间、键码或计数无效",
         )?;
         check(
+            t.app_key_day.iter().all(|r| {
+                ids.contains(&r.app_id)
+                    && day(&r.day)
+                    && (1..=254).contains(&r.vk)
+                    && count(r.count)
+            }),
+            "应用按键日期、应用引用、键码或计数无效",
+        )?;
+        check(
             t.shortcut_day
                 .iter()
                 .all(|r| day(&r.day) && label(&r.combo) && r.combo.len() <= 128 && count(r.count)),
@@ -527,6 +548,9 @@ impl PreparedImport {
         })?;
         s.key_hours = s.track(tx, "key_hour", t.key_hour.len(), || {
             merge_key_hours(tx, &t.key_hour)
+        })?;
+        s.app_key_days = s.track(tx, "app_key_day", t.app_key_day.len(), || {
+            merge_app_key_days(tx, &map, &t.app_key_day)
         })?;
         s.shortcuts = s.track(tx, "shortcut_day", t.shortcut_day.len(), || {
             merge_shortcuts(tx, &t.shortcut_day)
@@ -784,6 +808,22 @@ fn merge_key_hours(tx: &Transaction, rows: &[KeyHourRow]) -> Result<(), ImportEr
     )?;
     for row in rows {
         stmt.execute(params![row.hour, row.vk, row.count])?;
+    }
+    Ok(())
+}
+
+fn merge_app_key_days(
+    tx: &Transaction,
+    map: &HashMap<i64, AppId>,
+    rows: &[AppKeyDayRow],
+) -> Result<(), ImportError> {
+    let mut stmt = tx.prepare_cached(
+        "INSERT INTO app_key_day(day, app_id, vk, count) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(app_id, day, vk) DO UPDATE SET count = MAX(count, excluded.count) WHERE count<excluded.count",
+    )?;
+    for row in rows {
+        let app = map[&row.app_id];
+        stmt.execute(params![row.day, app, row.vk, row.count])?;
     }
     Ok(())
 }

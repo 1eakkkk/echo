@@ -607,8 +607,8 @@ impl Gen<'_> {
             return Ok(());
         };
         let mut batch = FlushBatch::default();
-        // (小时, 类型) → 按键数，最后再按类型的键码分布拆开
-        let mut hour_keys: HashMap<(i64, Kind), i64> = HashMap::new();
+        // (小时, 应用, 类型) → 按键数，最后再按类型的键码分布拆开
+        let mut hour_keys: HashMap<(i64, AppId, Kind), i64> = HashMap::new();
         // 小时 → 手柄按键数（游戏时段模拟手柄游玩）
         let mut hour_gamepad: HashMap<i64, (i64, i64, i64)> = HashMap::new();
         // 用来算快捷键：每类应用的分钟数、切换次数
@@ -684,14 +684,22 @@ impl Gen<'_> {
             return Ok(());
         };
 
-        // 按小时拆键码
-        for ((hour_ts, kind), keys) in hour_keys {
+        // 按小时和按应用拆键码
+        let day_str = daytime::day_key(date);
+        for ((hour_ts, app_id, kind), keys) in hour_keys {
             let profile = &self.profiles[&kind];
             for (vk, n) in self.rng.distribute(keys, profile) {
                 if n > 0 {
+                    let vk = u16::from(vk);
                     batch.key_hours.push(KeyHourCount {
                         hour_ts,
-                        vk: u16::from(vk),
+                        vk,
+                        count: n,
+                    });
+                    batch.app_key_days.push(AppKeyDayCount {
+                        day: day_str.clone(),
+                        app_id,
+                        vk,
                         count: n,
                     });
                 }
@@ -807,7 +815,7 @@ impl Gen<'_> {
     fn input(
         &mut self,
         batch: &mut FlushBatch,
-        hour_keys: &mut HashMap<(i64, Kind), i64>,
+        hour_keys: &mut HashMap<(i64, AppId, Kind), i64>,
         hour_gamepad: &mut HashMap<i64, (i64, i64, i64)>,
         app_id: AppId,
         kind: Kind,
@@ -837,7 +845,7 @@ impl Gen<'_> {
             if !counts.is_zero() {
                 self.stats.keys += counts.keys;
                 *hour_keys
-                    .entry((daytime::local_hour_floor(m, &self.tz), kind))
+                    .entry((daytime::local_hour_floor(m, &self.tz), app_id, kind))
                     .or_default() += counts.keys;
                 batch.input.push(InputMinute {
                     minute_ts: m,

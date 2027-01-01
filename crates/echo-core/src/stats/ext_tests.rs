@@ -51,6 +51,26 @@ fn setup() -> (Db, AppId, AppId) {
                     count: 20,
                 },
             ],
+            app_key_days: vec![
+                AppKeyDayCount {
+                    day: "2026-12-07".into(),
+                    app_id: a,
+                    vk: 0x41,
+                    count: 80,
+                },
+                AppKeyDayCount {
+                    day: "2026-12-08".into(),
+                    app_id: b,
+                    vk: 0x20,
+                    count: 20,
+                },
+                AppKeyDayCount {
+                    day: "2026-12-10".into(),
+                    app_id: x,
+                    vk: 0x42,
+                    count: 99,
+                },
+            ],
             shortcuts: vec![
                 ShortcutCount {
                     day: "2026-12-07".into(),
@@ -160,6 +180,38 @@ fn app_detail_hourly_and_streak() {
     assert_eq!(f.secs(), 150 * 60);
     let any = longest_focus(db.conn(), d.range, None).unwrap().unwrap();
     assert_eq!(any.secs(), 150 * 60);
+}
+
+#[test]
+fn app_input_and_keys_filter_by_group_and_skip_excluded() {
+    let (db, a, b) = setup();
+    let range = TimeRange::from(daytime::days_range(MON, SUN, ds(), &TZ));
+    let only_a = app_input_totals(db.conn(), &[a], range).unwrap();
+    assert_eq!(only_a.keys, 100);
+    assert_eq!(only_a.lclick, 10);
+    assert_eq!(only_a.rclick, 1);
+    assert_eq!(only_a.scroll, 5);
+    assert_eq!(only_a.mouse_mm, 1000);
+
+    let grouped = app_input_totals(db.conn(), &[a, b], range).unwrap();
+    assert_eq!(grouped.keys, 150);
+    assert_eq!(grouped.lclick, 15);
+    assert_eq!(grouped.mouse_mm, 1500);
+
+    assert_eq!(
+        app_key_counts(db.conn(), &[a], MON, SUN).unwrap(),
+        vec![(0x41, 80)]
+    );
+    let grouped_keys = app_key_counts(db.conn(), &[a, b], MON, SUN).unwrap();
+    assert_eq!(grouped_keys, vec![(0x41, 80), (0x20, 20)]);
+    // 排除应用（id = 3）不计入
+    assert!(
+        app_key_counts(db.conn(), &[3], MON, SUN)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(app_input_totals(db.conn(), &[], range).unwrap().is_zero());
+    assert!(app_key_counts(db.conn(), &[], MON, SUN).unwrap().is_empty());
 }
 
 #[test]

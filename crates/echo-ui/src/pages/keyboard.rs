@@ -6,7 +6,7 @@
 
 mod data;
 mod layout;
-mod view;
+pub(super) mod view;
 #[cfg(test)]
 mod view_tests;
 

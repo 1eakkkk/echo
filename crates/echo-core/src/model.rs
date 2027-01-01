@@ -304,6 +304,16 @@ pub struct KeyHourCount {
     pub count: i64,
 }
 
+/// `app_key_day` 的一行：某逻辑日 × 某应用 × 某虚拟键码的按下次数（无顺序，无法还原输入）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppKeyDayCount {
+    /// 逻辑日 `YYYY-MM-DD`（见 [`crate::daytime::day_key`]）
+    pub day: String,
+    pub app_id: AppId,
+    pub vk: u16,
+    pub count: i64,
+}
+
 /// `shortcut_day` 的一行：某逻辑日 × 白名单快捷键（如 `Ctrl+C`）的次数。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShortcutCount {
@@ -357,6 +367,7 @@ pub struct FlushBatch {
     /// 同一 (minute_ts, app_id) 可以出现多次，写入时累加
     pub input: Vec<InputMinute>,
     pub key_hours: Vec<KeyHourCount>,
+    pub app_key_days: Vec<AppKeyDayCount>,
     pub shortcuts: Vec<ShortcutCount>,
     pub gamepad_input: Vec<GamepadMinute>,
     pub gamepad_button_hours: Vec<GamepadButtonHourCount>,
@@ -369,6 +380,7 @@ impl FlushBatch {
             && self.presence.is_empty()
             && self.input.is_empty()
             && self.key_hours.is_empty()
+            && self.app_key_days.is_empty()
             && self.shortcuts.is_empty()
             && self.gamepad_input.is_empty()
             && self.gamepad_button_hours.is_empty()
@@ -380,6 +392,7 @@ impl FlushBatch {
         self.presence.clear();
         self.input.clear();
         self.key_hours.clear();
+        self.app_key_days.clear();
         self.shortcuts.clear();
         self.gamepad_input.clear();
         self.gamepad_button_hours.clear();

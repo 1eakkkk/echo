@@ -29,6 +29,12 @@ fn sample() -> (Db, AppId) {
                 vk: 0x41,
                 count: 3,
             }],
+            app_key_days: vec![AppKeyDayCount {
+                day: "2026-12-11".into(),
+                app_id: a,
+                vk: 0x41,
+                count: 3,
+            }],
             shortcuts: vec![ShortcutCount {
                 day: "2026-12-11".into(),
                 combo: "Ctrl+C".into(),
@@ -69,6 +75,9 @@ fn csv_export_writes_every_table() {
     let keys = std::fs::read_to_string(dir.join("key_hour.csv")).unwrap();
     assert!(keys.contains("hour_ts,vk,count"));
     assert!(keys.contains("3600,65,3"));
+    let app_keys = std::fs::read_to_string(dir.join("app_key_day.csv")).unwrap();
+    assert!(app_keys.contains("day,app_id,vk,count"));
+    assert!(app_keys.contains("2026-12-11,1,65,3"));
     let rituals = std::fs::read_to_string(dir.join("ritual_log.csv")).unwrap();
     assert!(rituals.contains("2026-12-11,morning"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -83,6 +92,8 @@ fn json_export_is_one_object() {
     assert_eq!(v["tables"]["app"][0]["display_name"], "应用 A");
     assert!(v["tables"]["app"][0].get("icon").is_none());
     assert_eq!(v["tables"]["focus_span"].as_array().unwrap().len(), 1);
+    assert_eq!(v["tables"]["app_key_day"][0]["app_id"], a);
+    assert_eq!(v["tables"]["app_key_day"][0]["vk"], 0x41);
     assert_eq!(v["tables"]["shortcut_day"][0]["combo"], "Ctrl+C");
     let dir = tmp("json");
     let path = export_json(db.conn(), &dir, 42).unwrap();

@@ -16,8 +16,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    AppId, DaySummary, FocusSpan, GamepadButtonHourCount, GamepadCounts, GamepadMinute,
-    InputCounts, InputMinute, KeyHourCount, ShortcutCount, TimeRange,
+    AppId, AppKeyDayCount, DaySummary, FocusSpan, GamepadButtonHourCount, GamepadCounts,
+    GamepadMinute, InputCounts, InputMinute, KeyHourCount, ShortcutCount, TimeRange,
 };
 use crate::reminder::SnoozeKind;
 use crate::stats;
@@ -139,6 +139,7 @@ pub struct LiveDelta {
     pub focus: Vec<FocusSpan>,
     pub input: Vec<InputMinute>,
     pub key_hours: Vec<KeyHourCount>,
+    pub app_key_days: Vec<AppKeyDayCount>,
     pub shortcuts: Vec<ShortcutCount>,
     pub gamepad_input: Vec<GamepadMinute>,
     pub gamepad_button_hours: Vec<GamepadButtonHourCount>,
@@ -382,6 +383,12 @@ mod tests {
             }],
             key_hours: vec![KeyHourCount {
                 hour_ts: 0,
+                vk: 0x41,
+                count: 3,
+            }],
+            app_key_days: vec![AppKeyDayCount {
+                day: "2026-12-11".into(),
+                app_id: 1,
                 vk: 0x41,
                 count: 3,
             }],

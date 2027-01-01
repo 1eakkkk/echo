@@ -32,7 +32,18 @@ export component ScreenPage {
 
     property <bool> show-list: !ScreenData.detail-open && !ScreenData.loading;
 
+    // 滚动时暂缓键帽悬停效果，避免反复使详情页里的键盘热力图缓存失效。
+    moving := Timer {
+        running: false;
+        interval: Theme.dur-state;
+        triggered => { self.running = false; }
+    }
+
     scroll := ScrollView {
+        scrolled => {
+            moving.running = true;
+            moving.restart();
+        }
         PageHeader {
             title: "屏幕使用";
             ScreenHeaderControls { }
@@ -40,6 +51,7 @@ export component ScreenPage {
 
         if ScreenData.detail-open: ScreenAppDetail {
             grow: root.grow;
+            scrolling: moving.running;
         }
 
         if root.show-list && ScreenData.has-data: ScreenSummary {

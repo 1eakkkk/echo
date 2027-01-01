@@ -13,7 +13,9 @@ pub mod together;
 #[cfg(test)]
 mod ext_tests;
 
-pub use app_detail::{AppDetail, FocusStreak, app_detail, longest_focus};
+pub use app_detail::{
+    AppDetail, FocusStreak, app_detail, app_input_totals, app_key_counts, longest_focus,
+};
 pub use gamepad::{
     GamepadAppUsage, GamepadButtonHeat, GamepadSummary, gamepad_button_counts,
     gamepad_buttons_by_local_hour, gamepad_by_app, gamepad_summary, gamepad_totals, to_button_heat,

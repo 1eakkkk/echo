@@ -6,9 +6,10 @@
 use std::collections::{HashMap, HashSet};
 
 use echo_core::app_display::DisplayRules;
+use echo_core::config::KeyboardLayout;
 use echo_core::daytime::{self, ConfiguredTz, DayStart};
 use echo_core::ipc::LiveDelta;
-use echo_core::model::{AppId, FocusSpan, TimeRange};
+use echo_core::model::{AppId, FocusSpan, InputCounts, TimeRange};
 use echo_core::{Db, stats};
 
 use super::detail::{self, DetailInputs, DetailView};
@@ -24,6 +25,7 @@ pub struct Job {
     pub seq: u64,
     pub period: Period,
     pub detail: Option<AppId>,
+    pub layout: KeyboardLayout,
     pub day_start: DayStart,
     pub tz: ConfiguredTz,
     pub pipe_name: String,
@@ -110,6 +112,7 @@ impl Worker {
 
         // 增量可能跨过换日点，历史期间也要裁剪后合并。
         let mut stored = self.stored.take();
+        let fallback_members = job.detail.map(|id| self.rules.group_members(id));
         let db = self.db();
         let (snapshot, daemon_running, delta) = ipc_client::live_snapshot(db, &job.pipe_name);
         let now = delta.as_ref().map_or(now, |d| d.now.max(now));
@@ -149,6 +152,22 @@ impl Worker {
             .map_err(|e| echo_core::log_warn!("屏幕使用：查询失败：{e}"))
             .ok()
         });
+        let detail_members = match (job.detail, &queried) {
+            (Some(id), Some(b)) => Some(b.rules.group_members(id)),
+            _ => fallback_members,
+        };
+        let mut app_input = InputCounts::default();
+        let mut app_keys = Vec::new();
+        if let (Some(db), Some(members)) = (db, detail_members.as_deref()) {
+            match stats::app_input_totals(db.conn(), members, range) {
+                Ok(input) => app_input = input,
+                Err(e) => echo_core::log_warn!("屏幕使用：查询应用键鼠统计失败：{e}"),
+            }
+            match stats::app_key_counts(db.conn(), members, p.first, p.last) {
+                Ok(keys) => app_keys = keys,
+                Err(e) => echo_core::log_warn!("屏幕使用：查询应用键位热力图失败：{e}"),
+            }
+        }
         let defer = job.periodic
             && ((daemon_running && delta.is_none())
                 || (db.is_some() && (snapshot.is_none() || queried.is_none())));
@@ -190,6 +209,34 @@ impl Worker {
             {
                 merge_live(ds, d, TimeRange::new(a.1.start, b.1.end));
             }
+            if let Some(members) = detail_members.as_deref() {
+                let member_set: HashSet<AppId> = members.iter().copied().collect();
+                for m in d
+                    .input
+                    .iter()
+                    .filter(|m| member_set.contains(&m.app_id) && range.contains(m.minute_ts))
+                {
+                    app_input.add(&m.counts);
+                }
+                let in_range: Vec<_> = d
+                    .app_key_days
+                    .iter()
+                    .filter(|k| {
+                        member_set.contains(&k.app_id)
+                            && k.count > 0
+                            && daytime::parse_day_key(&k.day)
+                                .is_some_and(|day| day >= p.first && day <= p.last)
+                    })
+                    .collect();
+                if !in_range.is_empty() {
+                    let mut counts: HashMap<u16, i64> = app_keys.into_iter().collect();
+                    for k in in_range {
+                        *counts.entry(k.vk).or_default() += k.count;
+                    }
+                    app_keys = counts.into_iter().collect();
+                    app_keys.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                }
+            }
         }
 
         self.rules.project_spans(&mut spans);
@@ -219,6 +266,7 @@ impl Worker {
             detail::build(&DetailInputs {
                 app_id,
                 mode: p.mode,
+                last: p.last,
                 today,
                 day_start: start,
                 tz: &tz,
@@ -227,6 +275,9 @@ impl Worker {
                 daily: &daily,
                 first_seen: self.first_seen.get(&app_id).copied(),
                 names: &self.names,
+                layout: job.layout,
+                input: app_input,
+                key_counts: &app_keys,
             })
         });
 

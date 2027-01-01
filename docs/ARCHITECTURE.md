@@ -205,6 +205,9 @@ CREATE TABLE gamepad_minute (minute_ts INTEGER, app_id INTEGER, buttons INTEGER,
                              rt_pulls INTEGER, PRIMARY KEY (minute_ts, app_id));
 CREATE TABLE gamepad_button_hour (hour_ts INTEGER, button INTEGER, count INTEGER,
                                   PRIMARY KEY (hour_ts, button));
+-- v6 按应用的每日键位分布（逻辑日 × 应用 × 键，无顺序）。Echo JSON 会导出这张表，多端同步不上传。
+CREATE TABLE app_key_day (day TEXT, app_id INTEGER, vk INTEGER, count INTEGER,
+                          PRIMARY KEY (app_id, day, vk));
 ```
 
 估算：每天几千行，一年下来在 30 MB 以内。超过 90 天的 `input_minute` 可以压缩成小时粒度（可选）。

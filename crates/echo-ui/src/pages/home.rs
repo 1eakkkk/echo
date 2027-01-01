@@ -88,6 +88,14 @@ pub fn setup(ui: &AppWindow, ctx: &Rc<AppCtx>) {
             }
         });
     }
+    {
+        let ui_weak = ui.as_weak();
+        data.on_open_app(move |app_id| {
+            if let Some(ui) = ui_weak.upgrade() {
+                super::screen::open_today_app(&ui, i64::from(app_id));
+            }
+        });
+    }
 
     {
         let weak = Rc::downgrade(&state);

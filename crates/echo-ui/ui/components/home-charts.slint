@@ -3,7 +3,7 @@
 // 入场动画：页面传入 `grow`（0 → 1，400ms，同页只播放一次），图表按它生长；之后数据变化时各自 400ms 过渡。
 
 import { Theme } from "../theme.slint";
-import { Label } from "basics.slint";
+import { Label, FocusRing, KeyboardFocus } from "basics.slint";
 import { ProgressBar } from "card.slint";
 import { Tooltip } from "tooltip.slint";
 
@@ -166,15 +166,36 @@ export component AppIcon {
     }
 }
 
-/// 最常用应用的一行：图标、名字、时长 + 占比，下面一条数据色横条。
-export component AppRankRow {
+/// 最常用应用的一行：图标、名字、时长 + 占比，下面一条数据色横条；点击查看该应用详情。
+export component AppRankRow inherits Rectangle {
     in property <HomeAppRow> app;
     in property <float> grow: 1;
+    callback clicked();
 
-    accessible-role: AccessibleRole.text;
+    border-radius: Theme.radius-md;
+    background: ta.pressed ? Theme.surface-pressed : ta.has-hover ? Theme.surface-hover : Theme.transparent;
+    animate background { duration: Theme.dur-micro; easing: Theme.ease; }
+
+    accessible-role: button;
     accessible-label: root.app.name + "，" + root.app.duration + "，" + root.app.percent;
+    accessible-action-default => { root.clicked(); }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    focus := KeyboardFocus {
+        activated => { root.clicked(); }
+    }
+
+    FocusRing { show: focus.show-ring; radius: Theme.radius-md; }
 
     HorizontalLayout {
+        padding-left: Theme.space-8;
+        padding-right: Theme.space-8;
+        padding-top: Theme.space-4;
+        padding-bottom: Theme.space-4;
         spacing: Theme.space-12;
         alignment: stretch;
 

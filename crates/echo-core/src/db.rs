@@ -190,6 +190,16 @@ CREATE TABLE gamepad_button_hour (
   PRIMARY KEY (hour_ts, button)
 ) WITHOUT ROWID;
 "#,
+    // v6：按应用的每日键位分布（逻辑日 × 应用 × 虚拟键码，无顺序，不可还原输入）
+    r#"
+CREATE TABLE app_key_day (
+  day    TEXT NOT NULL,
+  app_id INTEGER NOT NULL,
+  vk     INTEGER NOT NULL,
+  count  INTEGER NOT NULL,
+  PRIMARY KEY (app_id, day, vk)
+) WITHOUT ROWID;
+"#,
 ];
 
 #[derive(Debug)]
@@ -539,6 +549,15 @@ impl Db {
         }
         {
             let mut stmt = tx.prepare_cached(
+                "INSERT INTO app_key_day(day, app_id, vk, count) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(app_id, day, vk) DO UPDATE SET count = count + excluded.count",
+            )?;
+            for k in batch.app_key_days.iter().filter(|k| k.count != 0) {
+                stmt.execute(params![k.day, k.app_id, k.vk, k.count])?;
+            }
+        }
+        {
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO shortcut_day(day, combo, count) VALUES (?1, ?2, ?3)
                  ON CONFLICT(day, combo) DO UPDATE SET count = count + excluded.count",
             )?;
@@ -725,7 +744,7 @@ mod tests {
 
     #[test]
     fn upgrades_native_and_synced_history_before_adding_gamepad_tables() {
-        for from in [3, 4] {
+        for from in [3, 4, 5] {
             let conn = Connection::open_in_memory().unwrap();
             conn.execute_batch("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
                 .unwrap();
@@ -742,7 +761,7 @@ mod tests {
                 [],
             )
             .unwrap();
-            if from == 4 {
+            if from >= 4 {
                 conn.execute("INSERT INTO sync_device VALUES ('other', 123)", [])
                     .unwrap();
             }
@@ -757,9 +776,10 @@ mod tests {
                     })
                     .unwrap()
             };
-            assert_eq!(count("sync_device"), i64::from(from == 4));
+            assert_eq!(count("sync_device"), i64::from(from >= 4));
             assert_eq!(count("gamepad_minute"), 0);
             assert_eq!(count("gamepad_button_hour"), 0);
+            assert_eq!(count("app_key_day"), 0);
         }
     }
 

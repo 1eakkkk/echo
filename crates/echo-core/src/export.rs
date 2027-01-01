@@ -20,6 +20,7 @@ pub const DATA_TABLES: &[&str] = &[
     "presence_span",
     "input_minute",
     "key_hour",
+    "app_key_day",
     "shortcut_day",
     "gamepad_minute",
     "gamepad_button_hour",

@@ -10,7 +10,7 @@ use super::detail::DetailView;
 use super::treemap::{Rect, TreemapBlock};
 use super::view::{self, ScreenView};
 use crate::{
-    ScreenAppRow, ScreenBar, ScreenBarSeg, ScreenData, ScreenDetail, ScreenHeatCell,
+    KeyboardKey, ScreenAppRow, ScreenBar, ScreenBarSeg, ScreenData, ScreenDetail, ScreenHeatCell,
     ScreenLegendItem, ScreenSimpleBar, ScreenStat, ScreenTick, ScreenTreemapBlock,
 };
 
@@ -208,6 +208,21 @@ pub fn apply_view(d: &ScreenData, v: &ScreenView, old: &ScreenView) {
 }
 
 pub fn detail(v: &DetailView, icon: Option<Image>) -> ScreenDetail {
+    let key_heatmap = model(
+        v.key_heatmap
+            .iter()
+            .map(|k| KeyboardKey {
+                x: k.x,
+                y: k.y,
+                w: k.w,
+                h: k.h,
+                label: k.label.into(),
+                level: k.level,
+                tip: k.tip.as_str().into(),
+                numpad: k.numpad,
+            })
+            .collect(),
+    );
     ScreenDetail {
         app: app_row(
             &view::AppRow {
@@ -228,5 +243,26 @@ pub fn detail(v: &DetailView, icon: Option<Image>) -> ScreenDetail {
         daily_title: v.daily_title.as_str().into(),
         daily: simple(&v.daily),
         hourly: simple(&v.hourly),
+        has_input: v.has_input,
+        keys_count: v.keys_count as f32,
+        keys_line: v.keys_line.as_str().into(),
+        clicks: v.clicks as f32,
+        clicks_detail: v.clicks_detail.as_str().into(),
+        clicks_line: v.clicks_line.as_str().into(),
+        scroll: v.scroll as f32,
+        scroll_line: v.scroll_line.as_str().into(),
+        distance: v.distance,
+        distance_decimals: v.distance_decimals,
+        distance_unit: v.distance_unit.into(),
+        distance_line: v.distance_line.as_str().into(),
+        has_key_heatmap: v.has_key_heatmap,
+        key_heatmap_note: v.key_heatmap_note.as_str().into(),
+        board_width: v.board_width,
+        board_width_compact: v.board_width_compact,
+        board_height: v.board_height,
+        collapsible_numpad: v.collapsible_numpad,
+        key_heatmap,
+        top_key: v.top_key.as_str().into(),
+        unmapped_note: v.unmapped_note.as_str().into(),
     }
 }
